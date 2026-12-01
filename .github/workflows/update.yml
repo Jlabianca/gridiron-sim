@@ -2,7 +2,12 @@ name: Refresh data and deploy
 
 on:
   schedule:
-    - cron: "37 5 * * *"    # daily ~1:37am ET; GitHub often starts scheduled runs hours late, so this usually lands by morning
+    - cron: "37 5 * * *"    # main daily run ~1:37am ET (the only scheduled run that pulls sportsbook odds)
+    # post-game refreshes (UTC). Scores, box scores, scorecard grades, playoff odds.
+    # GitHub often starts scheduled runs late, so these are "soon after", not "the minute it ends".
+    - cron: "17 22 * * 0"   # Sunday ~5:15pm ET, after the early games
+    - cron: "47 1 * * 1"    # Sunday ~8:45pm ET, after the late-afternoon games
+    - cron: "17 13 * * 1,2,5"  # Mon/Tue/Fri ~8:15am ET, catches SNF/MNF/TNF stats posted overnight
   workflow_dispatch:         # "Run workflow" button in the Actions tab
   push:
     branches: [main]
@@ -33,6 +38,8 @@ jobs:
         run: |
           python scripts/build_data.py --refresh | tee build.log
           grep "^weather:" build.log | sed 's/^/::notice title=Forecasts::/'
+      - name: Box scores for finished games
+        run: python scripts/box_scores.py | tail -n 1 | sed "s/^/::notice title=Box scores::/"
       - name: Calibrate clock and scoring
         run: node scripts/calibrate.js site/data/model.json
       - name: Restore scorecard history and odds from the live site
@@ -40,6 +47,8 @@ jobs:
       - name: Update scorecard (save pre-game projections, grade finals)
         run: node scripts/scorecard.js site/data/model.json site/data/history.json
       - name: Fetch sportsbook lines (The Odds API)
+        # only on the main daily run (or a manual/push run) so post-game refreshes don't spend API credits
+        if: github.event_name != 'schedule' || github.event.schedule == '37 5 * * *'
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         run: |

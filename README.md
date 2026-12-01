@@ -18,6 +18,7 @@ https://jlabianca.github.io/gridiron-sim/
 - **Head-to-head**: in any player panel, **⇄ Compare** picks a second player. You get side-by-side bars for recent games against your line, plus averages, hit rates, usage share, the model's next-game projection and fantasy projections.
 - **Season**: every remaining game is simulated with the engine, then the rest of the season is replayed 10,000 times. That gives playoff, division, #1-seed, conference and Super Bowl odds (simplified tiebreakers, 14-team bracket) and the race for the #1 pick. **Power rankings** rate each team in points versus an average opponent, split into offense and defense, with a week-by-week trend line, rank movement and rest-of-schedule difficulty. Click any team for its seed and win-total distributions and its remaining games.
 - **Player panel**: click any player name (QBs also get a combined **Pass + Rush yds** view, which is in the prop table too) (props, edge board, rosters, box scores, parlay legs) to see a chart of their recent games against a prop line you choose, hit rates, a game log with target and carry shares, and the model's projection and odds for their next game. It also shows the sportsbook line when there is one, plus how the opponent's defense ranks.
+- **Finished games**: pick a game that's over in Projections & props to see its final box score instead of a simulation: linescore, team stats, scoring plays and passing/rushing/receiving/kicking lines for both teams, plus what the model projected before kickoff and whether its picks hit. **Simulate this matchup anyway** still runs the sims. Box scores are built from nflverse play-by-play by `scripts/box_scores.py`.
 - **Scorecard**: every projection is saved before kickoff and graded afterwards, covering straight-up, against the spread, totals, strong picks, units at −110, and a Brier score against the market. Weeks 3–8 were backfilled from models rebuilt with only the data available before each week.
 
 The site is fully static: one JSON model file and plain JavaScript, with no server. It's hosted on GitHub Pages, and a scheduled GitHub Action rebuilds the model from fresh nflverse data every day.
@@ -71,7 +72,7 @@ Opening `index.html` straight from disk won't work, because the page has to fetc
 
 1. Create a new repository on GitHub, then push this folder to it (`git init && git add . && git commit -m "Gridiron Sim" && git branch -M main && git remote add origin https://github.com/<you>/<repo>.git && git push -u origin main`).
 2. In the repo, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
-3. The workflow in `.github/workflows/update.yml` runs on every push, daily at about 7am ET, and on demand from the **Actions** tab. It rebuilds the model and deploys the site to `https://<you>.github.io/<repo>/`.
+3. The workflow in `.github/workflows/update.yml` runs on every push, once a day overnight, after each Sunday game window and the morning after SNF, MNF and TNF (so finals, box scores, the scorecard and playoff odds update after games), and on demand from the **Actions** tab. GitHub often starts scheduled runs late, so use **Run workflow** for an instant refresh. Only the daily, manual and push runs pull sportsbook odds. It rebuilds the model and deploys the site to `https://<you>.github.io/<repo>/`.
 
 ### Sportsbook lines (optional)
 

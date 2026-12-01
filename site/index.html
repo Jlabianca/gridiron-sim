@@ -133,13 +133,14 @@
 
   <!-- PROJECTIONS -->
   <section id="tab-proj" class="pane">
-    <div class="controls">
+    <div id="finalView" class="hidden"></div>
+    <div class="controls simOnly">
       <label>Simulations <select id="nSel"><option>1000</option><option selected>5000</option><option>10000</option><option>20000</option></select></label>
       <button id="btnRun" class="primary">Run simulations</button>
       <div class="progress"><i id="prog"></i></div>
       <span class="dim mono" id="runInfo"></span>
     </div>
-    <div class="wxslot wide"></div>
+    <div class="wxslot wide simOnly"></div>
     <div id="projOut" class="hidden">
       <div class="cards" id="gameCards"></div>
       <div class="charts">

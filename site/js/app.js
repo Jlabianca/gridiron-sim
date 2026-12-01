@@ -16,6 +16,7 @@
   const lines = {}; // user-entered prop lines: key `${id}|${stat}`
   let qbSel = { away: "", home: "" };
   let slipOdds = "", slipStake = 10;
+  let forceSim = false;   // run sims even for a finished game
   let wpWorker = null, wpJob = 0, wpData = null; // win-probability series for the replay // "" = automatic (most recent starter who isn't ruled out)
 
   // remembered settings (per browser)
@@ -82,9 +83,9 @@
       const sel = g.away === cur.away && g.home === cur.home ? "sel" : "";
       const ec = g.home_score == null ? edgeCount(g.away, g.home) : 0;
       const dot = ec ? `<span class="edot" title="${ec} model edges of 5%+ on the edge board">${ec}</span>` : "";
-      return `<button class="${sel}" data-a="${g.away}" data-h="${g.home}">${g.away} @ ${g.home}${fin}${dot}</button>`;
+      return `<button class="${sel}" data-a="${g.away}" data-h="${g.home}" data-w="${g.week}">${g.away} @ ${g.home}${fin}${dot}</button>`;
     }).join("");
-    $("gameList").querySelectorAll("button").forEach((b) => (b.onclick = () => selectGame({ away: b.dataset.a, home: b.dataset.h })));
+    $("gameList").querySelectorAll("button").forEach((b) => (b.onclick = () => selectGame({ away: b.dataset.a, home: b.dataset.h, week: +b.dataset.w })));
   }
   function schedFor(a, h) {
     return model.schedule.find((g) => g.away === a && g.home === h && g.week === model.target_week) ||
@@ -94,7 +95,8 @@
   function selectGame(g, s) {
     if (!model.teams[g.away] || !model.teams[g.home]) return;
     if (booted) edScope = "game";
-    cur = { away: g.away, home: g.home };
+    cur = { away: g.away, home: g.home, week: g.week || null };
+    forceSim = false;
     $("awaySel").value = g.away; $("homeSel").value = g.home;
     outSet = new Set(NFLSim.defaultOut(model, [g.away, g.home]));
     qbSel = { away: "", home: "" };
@@ -105,6 +107,13 @@
     $("projOut").classList.add("hidden"); $("runInfo").textContent = "";
     newGame(s || randSeed());
     if (edges && $("tab-edges").classList.contains("active")) renderEdges();
+    if ($("tab-proj").classList.contains("active")) projMode();
+  }
+  // the exact schedule game that's selected (the picker knows the week; elsewhere use the next unplayed one)
+  function selectedGame() {
+    const m = (g) => g.away === cur.away && g.home === cur.home;
+    return (cur.week && model.schedule.find((g) => m(g) && g.week === cur.week)) || schedFor(cur.away, cur.home) ||
+      model.schedule.filter(m).sort((a, b) => b.week - a.week)[0] || null;
   }
   const randSeed = () => Math.floor(Math.random() * 1e9);
 
@@ -189,7 +198,7 @@
       document.body.dataset.tab = t.dataset.tab;
       document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
       document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "tab-" + t.dataset.tab));
-      if (t.dataset.tab === "proj" && projStale) runProjections();
+      if (t.dataset.tab === "proj") projMode();
       if (t.dataset.tab === "score") loadScorecard();
       if (t.dataset.tab === "edges") loadEdges();
       if (t.dataset.tab === "live") renderGameDay();
@@ -859,6 +868,79 @@
   }
 
   // ---------------- projections ----------------
+  // ---------------- finished games: box score instead of projections ----------------
+  const boxCache = {};
+  let finHist = null;
+  function projMode() {
+    const g = selectedGame(), final = g && g.home_score != null && !forceSim;
+    document.querySelectorAll("#tab-proj .simOnly").forEach((el) => el.classList.toggle("hidden", final));
+    $("finalView").classList.toggle("hidden", !final);
+    if (final) { $("projOut").classList.add("hidden"); renderFinalGame(g); }
+    else if (projStale) runProjections();
+  }
+  function renderFinalGame(g) {
+    const A = g.away, H = g.home;
+    $("finalView").innerHTML = `<div class="gd-card dim">Loading box score…</div>`;
+    const getBox = boxCache[g.game_id] ? Promise.resolve(boxCache[g.game_id])
+      : fetch(`data/box/${g.game_id}.json?${model.generated}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const getHist = scHist ? Promise.resolve(scHist) : finHist ? Promise.resolve(finHist) : fetch("data/history.json?" + Date.now()).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    Promise.all([getBox, getHist]).then(([box, hist]) => {
+      if (box) boxCache[g.game_id] = box;
+      if (hist && !scHist) finHist = hist;   // (the Scorecard tab loads its own copy)
+      if (selectedGame() !== g) return;   // user moved on
+      const won = (t) => (t === H ? g.home_score > g.away_score : g.away_score > g.home_score);
+      const ls = box && box.linescore, nq = ls ? ls.home.length : 0;
+      const qh = ["1", "2", "3", "4", "OT", "OT2"].slice(0, nq);
+      const lsRow = (t, side) => `<tr><td style="color:${col(t)}">${t}</td>${(ls ? ls[side] : []).map((x) => `<td>${x}</td>`).join("")}<td><b>${side === "home" ? g.home_score : g.away_score}</b></td></tr>`;
+      // model's view before kickoff (from the scorecard)
+      const pre = hist && hist.games && hist.games[g.game_id];
+      let preHtml = `<div class="fv-pre dim">No pre-game projection was saved for this game.</div>`;
+      if (pre) {
+        const gr = grade(Object.assign({}, pre, { home_score: g.home_score, away_score: g.away_score }));
+        const mark = (r) => (r == null ? "" : r > 0 ? '<b class="ev-pos">✓</b>' : r < 0 ? '<b class="ev-neg">✗</b>' : '<span class="dim">push</span>');
+        const fav = pre.p_home >= 0.5 ? H : A, fp = Math.max(pre.p_home, 1 - pre.p_home);
+        const pa = (pre.total_proj / 2 - pre.margin / 2).toFixed(0), ph = (pre.total_proj / 2 + pre.margin / 2).toFixed(0);
+        const sp = gr.atsSide ? `${gr.atsSide === "home" ? H : A} ${(gr.atsSide === "home" ? -pre.spread : pre.spread) > 0 ? "+" : ""}${gr.atsSide === "home" ? -pre.spread : pre.spread} (${Math.round(gr.atsP * 100)}%) ${mark(gr.ats)}` : "–";
+        const tt = gr.ouSide ? `${gr.ouSide === "over" ? "Over" : "Under"} ${pre.total} (${Math.round(gr.ouP * 100)}%) ${mark(gr.ou)}` : "–";
+        preHtml = `<div class="fv-pre"><h4>The model before kickoff</h4><div class="fv-picks">
+          <div><span class="k">Winner</span>${fav} ${Math.round(fp * 100)}% ${mark(gr.su)}</div>
+          <div><span class="k">Projected score</span>${A} ${pa} – ${ph} ${H} <span class="dim">(actual ${g.away_score}–${g.home_score})</span></div>
+          <div><span class="k">Spread pick</span>${sp}</div><div><span class="k">Total pick</span>${tt}</div></div></div>`;
+      }
+      let html = `<div class="fv-head" style="--a:${col(A)};--h:${col(H)}">
+          <div class="fv-team ${won(A) ? "w" : ""}" style="color:${col(A)}">${A}<b>${g.away_score}</b></div>
+          <div class="fv-mid"><div class="fv-final">FINAL${box && box.ot ? " / OT" : ""}</div><div class="dim">Week ${g.week} · ${new Date(g.date + "T12:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}${g.stadium ? " · " + g.stadium : ""}</div>
+            ${ls ? `<table class="line mono fv-ls"><tr><th></th>${qh.map((q) => `<th>${q}</th>`).join("")}<th>T</th></tr>${lsRow(A, "away")}${lsRow(H, "home")}</table>` : ""}</div>
+          <div class="fv-team h ${won(H) ? "w" : ""}" style="color:${col(H)}"><b>${g.home_score}</b>${H}</div></div>
+        ${preHtml}`;
+      if (!box) {
+        html += `<div class="gd-card dim">Detailed stats for this game haven't been posted yet. They usually show up in the next update after the game ends.</div>`;
+      } else {
+        const ts = box.team_stats, rows = [["Total yards", "yards", 1], ["Passing yards", "pass_yds", 1], ["Rushing yards", "rush_yds", 1], ["Plays", "plays", 0], ["Yards per play", "ypp", 1], ["First downs", "first_downs", 1], ["3rd down", "third", 0], ["Turnovers", "turnovers", -1], ["Sacks taken", "sacks", -1], ["Penalties", "penalties", 0], ["Possession", "top", 0]];
+        const better = (a, b, dir) => (dir === 0 || a === b ? -1 : (dir > 0) === (a > b) ? 0 : 1);
+        html += `<div class="fv-grid"><div class="gd-card"><h4>Team stats</h4><table class="fv-ts"><tr><th></th><th style="color:${col(A)}">${A}</th><th style="color:${col(H)}">${H}</th></tr>
+          ${rows.map(([lab, k, dir]) => { const a = ts[A] ? ts[A][k] : null, h = ts[H] ? ts[H][k] : null, w = typeof a === "number" ? better(a, h, dir) : -1;
+            return `<tr><td>${lab}</td><td class="${w === 0 ? "hi" : ""}">${a ?? "–"}</td><td class="${w === 1 ? "hi" : ""}">${h ?? "–"}</td></tr>`; }).join("")}</table></div>
+          <div class="gd-card"><h4>Scoring plays</h4><div class="fv-scoring">${box.scoring.map((x) => `<div><span class="q">Q${x.q > 4 ? "OT" : x.q} ${x.clock}</span><span class="tm" style="color:${col(x.team)}">${x.team} ${x.kind}</span><span class="sc">${x.away}–${x.home}</span><div class="ds">${x.desc}</div></div>`).join("") || '<span class="dim">No scoring.</span>'}</div></div></div>`;
+        const pl = (id, n) => `<span class="plink" data-pid="${id}">${n}</span>`;
+        const side = (t) => {
+          const P = box.players.filter((p) => p.team === t), K = box.kickers.filter((k) => k.team === t);
+          const tbl = (title, head, rs) => (rs.length ? `<h5>${title}</h5><table class="fv-pt"><tr><th></th>${head.map((h2) => `<th>${h2}</th>`).join("")}</tr>${rs.join("")}</table>` : "");
+          return `<div class="gd-card"><h4 style="color:${col(t)}">${t}</h4>
+            ${tbl("Passing", ["C/ATT", "YDS", "TD", "INT", "SK"], P.filter((p) => p.pa).map((p) => `<tr><td>${pl(p.id, p.name)}</td><td>${p.pc}/${p.pa}</td><td>${p.py}</td><td>${p.ptd}</td><td>${p.pint}</td><td>${p.sk}</td></tr>`))}
+            ${tbl("Rushing", ["CAR", "YDS", "AVG", "TD", "LONG"], P.filter((p) => p.ra).sort((a, b) => b.ry - a.ry).map((p) => `<tr><td>${pl(p.id, p.name)}</td><td>${p.ra}</td><td>${p.ry}</td><td>${(p.ry / p.ra).toFixed(1)}</td><td>${p.rtd}</td><td>${p.rlong}</td></tr>`))}
+            ${tbl("Receiving", ["REC/TGT", "YDS", "TD", "LONG"], P.filter((p) => p.tg).sort((a, b) => b.recy - a.recy).map((p) => `<tr><td>${pl(p.id, p.name)}</td><td>${p.rec}/${p.tg}</td><td>${p.recy}</td><td>${p.rectd}</td><td>${p.reclong}</td></tr>`))}
+            ${tbl("Kicking", ["FG", "LONG", "XP"], K.map((k) => `<tr><td>${k.name}</td><td>${k.fgm}/${k.fga}</td><td>${k.long || "–"}</td><td>${k.xpm}/${k.xpa}</td></tr>`))}</div>`;
+        };
+        html += `<div class="fv-grid">${side(A)}${side(H)}</div>`;
+      }
+      html += `<div class="controls"><button id="btnSimAnyway" title="Run the projections for this matchup anyway">Simulate this matchup anyway</button>
+        <span class="dim" style="font-size:12px">Uses today's model, which already includes this game's results.</span></div>`;
+      $("finalView").innerHTML = html;
+      $("btnSimAnyway").onclick = () => { forceSim = true; projStale = true; projMode(); };
+    });
+  }
+
   function runProjections() {
     if (!model) return;
     const n = +$("nSel").value;
