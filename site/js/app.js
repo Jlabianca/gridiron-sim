@@ -1511,8 +1511,10 @@
   }
   function agTags(l) {
     const t = [];
+    const am = (p) => (p >= 0.5 ? "−" + Math.round((100 * p) / (1 - p)) : "+" + Math.round((100 * (1 - p)) / p));
     if (l.posted) t.push(`<span class="ag-tag book">sportsbook${l.price != null ? " " + (l.price > 0 ? "+" + l.price : l.price) : ""}${l.book ? " · " + l.book : ""}</span>`);
-    else t.push(`<span class="ag-tag">alt line</span>`);
+    else t.push(`<span class="ag-tag">${l.est_main ? "est. main line" : "alt line"}</span>`);
+    if (l.est != null) t.push(`<span class="ag-tag est" title="Estimated fair price: half the model, half the last 8 games">≈ ${am(l.est)}</span>`);
     if (l.model != null) t.push(`<span class="ag-tag">model ${Math.round(l.model * 100)}%</span>`);
     if (l.role) t.push(`<span class="ag-tag">${l.role}</span>`);
     return `<div class="ag-tags">${t.join("")}</div>`;
