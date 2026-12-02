@@ -82,7 +82,7 @@
       const fin = g.home_score != null ? ` <span class="fin">${g.away_score}-${g.home_score}</span>` : "";
       const sel = g.away === cur.away && g.home === cur.home ? "sel" : "";
       const ec = g.home_score == null ? edgeCount(g.away, g.home) : 0;
-      const dot = ec ? `<span class="edot" title="${ec} model edges of 5%+ on the edge board">${ec}</span>` : "";
+      const dot = ec ? `<span class="edot" title="${ec} bets the model likes (5%+ edge)">${ec}</span>` : "";
       return `<button class="${sel}" data-a="${g.away}" data-h="${g.home}" data-w="${g.week}">${g.away} @ ${g.home}${fin}${dot}</button>`;
     }).join("");
     $("gameList").querySelectorAll("button").forEach((b) => (b.onclick = () => selectGame({ away: b.dataset.a, home: b.dataset.h, week: +b.dataset.w })));
@@ -317,7 +317,7 @@
         <details class="tg-why"><summary>Why? ▸</summary><ul>${g.reasons.map((r) => `<li><span>${r.icon}</span><span>${r.text}</span></li>`).join("")}</ul></details>
         ${g.watch.length ? `<div class="tg-watch"><span class="dim">Players to watch:</span>${g.watch.map((w) => `<span class="chip"><span class="plink" data-pid="${w.id}" data-stat="fp">${w.name}</span> <span class="dim">${w.ppr.toFixed(1)} pts</span></span>`).join("")}</div>` : ""}
         ${g.best_bet ? `<div class="tg-watch"><span class="dim">Best bet:</span> <span>${g.best_bet.pid ? `<span class="plink" data-pid="${g.best_bet.pid}" data-stat="${g.best_bet.stat}" data-line="${g.best_bet.line}">${g.best_bet.text}</span>` : g.best_bet.text} <b>${g.best_bet.price > 0 ? "+" + g.best_bet.price : g.best_bet.price}</b></span> ${conf(g.best_bet.conf)} ${legBtn(legFromBet(g.best_bet), "+ slip")}</div>` : ""}
-        <div class="tg-foot"><button data-go="watch" data-a="${A}" data-h="${H}">▶ Watch a sim</button><button data-go="proj" data-a="${A}" data-h="${H}">Props</button><button data-go="edges" data-a="${A}" data-h="${H}">Odds</button><button data-go="live" data-a="${A}" data-h="${H}">Game day</button></div>
+        <div class="tg-foot"><button data-go="watch" data-a="${A}" data-h="${H}">▶ Watch a sim</button><button data-go="proj" data-a="${A}" data-h="${H}">Props</button><button data-go="live" data-a="${A}" data-h="${H}">Game day</button></div>
       </div>`;
     }).join("")}</div>`).join("");
   }
@@ -1181,7 +1181,7 @@
     $("slipFab").classList.toggle("has", slip.length > 0);
     const body = $("slipBody");
     if (!slip.length) {
-      body.innerHTML = `<div class="sl-empty">Your slip is empty.<br><br>Add legs from any game with the <b>+</b> buttons on the <b>Edge board</b>, the <b>Today</b> page, or the prop table in <b>Projections</b>.</div>`;
+      body.innerHTML = `<div class="sl-empty">Your slip is empty.<br><br>Add legs from any game with the <b>+</b> buttons on the <b>Today</b> page, the prop table in <b>Projections</b>, or a player card.</div>`;
       return;
     }
     if (!model) return;
