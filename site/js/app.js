@@ -1520,38 +1520,41 @@
   function renderAgree() {
     const box = $("agGames");
     if (!agree || !agree.games) { box.innerHTML = `<p class="dim">No data yet. It's built with each site refresh.</p>`; return; }
-    $("agKicker").textContent = `${agree.season} season · week ${agree.week}`;
     const keep = (l) => (!ag.kind || (ag.kind === "team" ? l.team_line : !l.team_line)) && (!ag.posted || l.posted);
     let html = "";
     const games = agree.games.slice().sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
+    const row = (l) => `<div class="ag-row"><div class="ag-line">${agLineText(l)}</div>${agBars(l)}${agTags(l)}</div>`;
+    let total = 0;
     for (const g of games) {
       const groups = g.groups.map((gr) => Object.assign({}, gr, { lines: gr.lines.filter(keep) }));
       const n = groups.reduce((a, gr) => a + gr.lines.length, 0);
       const one = g.one_side && keep(g.one_side) ? g.one_side : null;
       if (!n && !one) continue;
-      html += `<article class="ag-card">
-        <header class="ag-head"><h2>${NICK[g.away]} @ ${NICK[g.home]}</h2><span class="ag-when">${agKickoff(g)} · ${n} line${n === 1 ? "" : "s"}</span></header>
-        <div class="ag-legend"><span><i class="g"></i>This season</span><span><i class="b"></i>Defense allowed it</span></div>`;
+      total += n;
+      html += `<article class="ag-card" style="--a:${col(g.away)};--h:${col(g.home)}">
+        <header class="ag-head"><h3>${g.away} @ ${g.home}</h3><span class="ag-when">${agKickoff(g)}</span>
+          <span class="eg-count ${n ? "" : "zero"}">${n} line${n === 1 ? "" : "s"}</span>
+          <span class="ag-legend"><span><i class="g"></i>this season</span><span><i class="b"></i>defense allowed it</span></span></header>
+        <div class="ag-teams">`;
       for (const gr of groups) {
-        if (!gr.lines.length) continue;
-        const shown = gr.lines.slice(0, 8), more = gr.lines.slice(8);
-        const row = (l) => `<div class="ag-row">${`<div class="ag-line">${agLineText(l)}</div>`}${agBars(l)}${agTags(l)}</div>`;
-        html += `<section class="ag-team"><div class="ag-th"><h3>${NICK[gr.team]}</h3><span>vs ${gr.opp} defense · same role</span></div>
-          <div class="ag-rule" style="background:${col(gr.team)}"></div>
-          ${shown.map(row).join("")}
+        const shown = gr.lines.slice(0, 6), more = gr.lines.slice(6);
+        html += `<section class="ag-team" style="--tc:${col(gr.team)}"><div class="ag-th"><h4>${NICK[gr.team].toUpperCase()}</h4><span>vs ${gr.opp} defense · same role</span></div>
+          ${gr.lines.length ? shown.map(row).join("") : `<div class="ag-empty">No lines where both sides agree.</div>`}
           ${more.length ? `<details class="ag-more"><summary>${more.length} more</summary>${more.map(row).join("")}</details>` : ""}
         </section>`;
       }
+      html += `</div>`;
       if (one) {
         const r = (c) => `${c[0]} of ${c[1]}`;
         const teamHigh = one.hit[0] / one.hit[1] >= one.allow[0] / one.allow[1];
-        const what = one.team_line ? `${NICK[one.who] || one.who} · ${one.label}${one.side ? " · " + one.side : ""}`
-          : `<span class="plink" data-pid="${one.pid}" data-stat="${agStat(one)}" data-line="${agPanelLine(one)}">${one.who}</span> · ${one.side ? one.side + " " + one.label : one.label}`;
-        html += `<div class="ag-one"><div class="ag-one-k">Only one side agrees</div>
-          <p>${what}: ${teamHigh ? `${r(one.hit)}, but ${one.opp} has allowed it just ${r(one.allow)}.` : `${one.opp} has allowed it ${r(one.allow)}, but it's hit just ${r(one.hit)} this season.`}</p></div>`;
+        const what = one.team_line ? `<b>${NICK[one.who] || one.who}</b> · ${one.label}${one.side ? " · " + one.side : ""}`
+          : `<b><span class="plink" data-pid="${one.pid}" data-stat="${agStat(one)}" data-line="${agPanelLine(one)}">${one.who}</span></b> · ${one.side ? one.side + " " + one.label : one.label}`;
+        html += `<div class="ag-one"><span class="ag-one-k">Only one side agrees</span>
+          <span>${what}: ${teamHigh ? `${r(one.hit)} this season, but ${one.opp} has allowed it just ${r(one.allow)}.` : `${one.opp} has allowed it ${r(one.allow)}, but it's hit just ${r(one.hit)} this season.`}</span></div>`;
       }
       html += `</article>`;
     }
+    $("agKicker").textContent = `${agree.season} season · week ${agree.week} · ${total} lines where both sides agree`;
     box.innerHTML = html || `<p class="dim">Nothing matches these filters this week.</p>`;
   }
 
