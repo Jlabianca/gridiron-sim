@@ -47,8 +47,9 @@ jobs:
       - name: Update scorecard (save pre-game projections, grade finals)
         run: node scripts/scorecard.js site/data/model.json site/data/history.json
       - name: Fetch sportsbook lines (The Odds API)
-        # only on the main daily run (or a manual/push run) so post-game refreshes don't spend API credits
-        if: github.event_name != 'schedule' || github.event.schedule == '37 5 * * *'
+        # only on the main daily run or a manual "Run workflow"; code pushes and post-game refreshes
+        # reuse the last lines (restored from the live site) so they don't spend API credits
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '37 5 * * *'
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         run: |

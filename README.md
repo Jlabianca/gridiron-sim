@@ -73,7 +73,7 @@ Opening `index.html` straight from disk won't work, because the page has to fetc
 
 1. Create a new repository on GitHub, then push this folder to it (`git init && git add . && git commit -m "Gridiron Sim" && git branch -M main && git remote add origin https://github.com/<you>/<repo>.git && git push -u origin main`).
 2. In the repo, go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
-3. The workflow in `.github/workflows/update.yml` runs on every push, once a day overnight, after each Sunday game window and the morning after SNF, MNF and TNF (so finals, box scores, the scorecard and playoff odds update after games), and on demand from the **Actions** tab. GitHub often starts scheduled runs late, so use **Run workflow** for an instant refresh. Only the daily, manual and push runs pull sportsbook odds. It rebuilds the model and deploys the site to `https://<you>.github.io/<repo>/`.
+3. The workflow in `.github/workflows/update.yml` runs on every push, once a day overnight, after each Sunday game window and the morning after SNF, MNF and TNF (so finals, box scores, the scorecard and playoff odds update after games), and on demand from the **Actions** tab. GitHub often starts scheduled runs late, so use **Run workflow** for an instant refresh. Only the overnight run and manual **Run workflow** runs pull sportsbook odds; code pushes and post-game refreshes reuse the last lines, so they don't spend API credits. It rebuilds the model and deploys the site to `https://<you>.github.io/<repo>/`.
 
 ### Sportsbook lines (optional)
 
