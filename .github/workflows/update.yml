@@ -58,6 +58,8 @@ jobs:
         run: |
           node scripts/edges.js site/data/model.json site/data/odds.json site/data/edges.json 10000 | tee edges.log
           grep "^edges:" edges.log | sed 's/^/::notice title=Edges::/' || true
+      - name: Both sides agree
+        run: node scripts/agree.js site/data/model.json site/data/odds.json site/data/box site/data/agree.json 2000 | tee agree.log && grep "^agree:" agree.log | sed 's/^/::notice title=Both sides agree::/'
       - name: Fantasy projections
         run: node scripts/fantasy.js site/data/model.json site/data/fantasy.json 2500 | tee fantasy.log
       - name: Season simulation + power ratings

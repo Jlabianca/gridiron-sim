@@ -3,3 +3,4 @@ backtest/
 __pycache__/
 .DS_Store
 site/data/box/
+site/data/agree.json

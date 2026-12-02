@@ -81,6 +81,19 @@ def main():
                 penalties=f"{len(pen)}-{int(num(pen.penalty_yards).sum())}", top=mmss(top) if top else None,
             )
 
+        # each team's opening drive: any 20+ yard play / 20+ yard pass, and whether it scored
+        first_drive = {}
+        for t in (away, home):
+            dt = g[g.posteam == t].dropna(subset=["fixed_drive"])
+            if not len(dt):
+                continue
+            fd = dt[dt.fixed_drive == dt.fixed_drive.min()]
+            plays = fd[fd.play_type.isin(["pass", "run"]) & (num(fd.two_point_attempt) != 1)]
+            yg = num(plays.yards_gained)
+            res = str(fd.fixed_drive_result.iloc[0]) if "fixed_drive_result" in fd else ""
+            first_drive[t] = dict(play20=bool((yg >= 20).any()), pass20=bool(((plays.play_type == "pass") & (yg >= 20)).any()),
+                                  td=res == "Touchdown", score=res in ("Touchdown", "Field goal"))
+
         def name(pid, fallback):
             return full.get(pid, fallback) if isinstance(pid, str) else fallback
 
@@ -152,7 +165,7 @@ def main():
                    stadium=g.stadium.iloc[0] if "stadium" in g and isinstance(g.stadium.iloc[0], str) else "",
                    weather=g.weather.iloc[0] if isinstance(g.weather.iloc[0], str) else "",
                    team_stats=team, players=sorted(P.values(), key=lambda p: -(p["pa"] * 3 + p["ra"] + p["tg"])),
-                   kickers=list(kick.values()), scoring=scoring)
+                   kickers=list(kick.values()), scoring=scoring, first_drive=first_drive)
         with open(os.path.join(a.out, f"{gid}.json"), "w") as f:
             json.dump(out, f, separators=(",", ":"))
         index[gid] = [away, as_, home, hs]

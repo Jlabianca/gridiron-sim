@@ -28,6 +28,7 @@
     <button class="tab" data-tab="fantasy" role="tab">Fantasy</button>
     <button class="tab" data-tab="roster" role="tab">Injuries / usage</button>
     <button class="tab" data-tab="season" role="tab">Season</button>
+    <button class="tab" data-tab="agree" role="tab">Both sides agree</button>
     <button class="tab" data-tab="edges" role="tab">Edge board</button>
     <button class="tab" data-tab="score" role="tab">Scorecard</button>
   </nav>
@@ -193,6 +194,25 @@
     </div>
     <div id="seTeam"></div>
     <div id="seBody"></div>
+  </section>
+
+  <!-- BOTH SIDES AGREE -->
+  <section id="tab-agree" class="pane">
+    <div class="ag-wrap">
+      <div class="ag-kicker" id="agKicker"></div>
+      <h1 class="ag-title">Both sides agree</h1>
+      <p class="ag-intro">Lines where the player or team has hit it 75%+ this season (5+ games) and the opponent's defense has allowed it 75%+ (5+ games).
+        Player lines compare by role: a WR2 against what each defense allowed to WR2s. One line per player, bet and period; no heavy favorites. Past games, not picks.</p>
+      <div class="ag-bar-ctl">
+        <div class="seg" id="agKind"><button data-v="" class="on">Everything</button><button data-v="player">Player props</button><button data-v="team">Team lines</button></div>
+        <label class="chk"><input type="checkbox" id="agPosted"> sportsbook lines only</label>
+        <details class="ag-help"><summary>How lines are picked</summary>
+          <p><b>Sportsbook</b> lines are the ones posted for this game (spreads, totals and player props, once books post them about a day before kickoff). <b>Alt</b> lines are the standard alternate ladders books offer, like 25+ receiving yards or team total over 20.5. For each player and bet, the posted line is shown when it qualifies; otherwise the toughest alt line where both sides still agree.</p>
+          <p><b>Heavy favorites are dropped</b>: any line the model gives 80% or more (about −400), or posted at −300 or shorter. The model % is from simulating this game. Roles (WR1, WR2, RB1…) come from each player's usage over his last six games, ranked among healthy teammates.</p>
+        </details>
+      </div>
+      <div id="agGames"></div>
+    </div>
   </section>
 
   <!-- EDGE BOARD -->

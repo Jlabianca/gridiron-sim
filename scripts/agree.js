@@ -1,0 +1,280 @@
+// "Both sides agree": for every game this week, find lines where the player (or team) has hit it
+// 75%+ of the time this season AND the opponent's defense has allowed it 75%+ of the time.
+// Player lines are compared by role: a WR2 against what each defense allowed to WR2s.
+//
+//   node scripts/agree.js site/data/model.json site/data/odds.json site/data/box site/data/agree.json [sims]
+//
+// Lines come from the sportsbook when The Odds API has posted them (spreads, totals, player props),
+// plus the standard alternate ladders books offer (25+ receiving yards, team total over 20.5, ...).
+// The model's own probability for each line comes from simulating the game, and is used to drop
+// heavy favorites (lines the model gives 80%+, roughly -400 or shorter; posted prices of -300 or shorter).
+const fs = require("fs");
+const path = require("path");
+const Sim = require("../site/js/sim.js");
+const [modelPath, oddsPath, boxDir, outPath, nArg] = process.argv.slice(2);
+const N = +nArg || 2000;
+const HIT = 0.75, MIN_N = 5, HEAVY = 0.8, POSTED_HEAVY = -300, ONE_SIDE_N = 8;
+const ONE_SIDE_HI = 0.8, ONE_SIDE_LO = 0.4;
+
+const model = JSON.parse(fs.readFileSync(modelPath));
+const odds = fs.existsSync(oddsPath) ? JSON.parse(fs.readFileSync(oddsPath)) : { games: {} };
+const season = model.season;
+const files = fs.readdirSync(boxDir).filter((f) => f.startsWith(season + "_") && f.endsWith(".json"));
+const box = files.map((f) => JSON.parse(fs.readFileSync(path.join(boxDir, f)))).sort((a, b) => a.week - b.week);
+
+// ---------- team game logs ----------
+const teamLog = {}; // team -> [{week, opp, v:{metric:value}}]
+for (const g of box) {
+  const winner = g.home_score > g.away_score ? g.home : g.away_score > g.home_score ? g.away : null;
+  const last = g.scoring.length ? g.scoring[g.scoring.length - 1].team : null;
+  for (const [t, o, side, oside] of [[g.away, g.home, "away", "home"], [g.home, g.away, "home", "away"]]) {
+    const ls = g.linescore[side], ols = g.linescore[oside];
+    const pts = g[side + "_score"], opp = g[oside + "_score"];
+    const fd = (g.first_drive || {})[t] || {};
+    const v = {
+      pts, opp, margin: pts - opp, tot: pts + opp,
+      h1: (ls[0] || 0) + (ls[1] || 0), h2: pts - (ls[0] || 0) - (ls[1] || 0), q1: ls[0] || 0,
+      first: g.scoring.length ? +(g.scoring[0].team === t) : 0,
+      q1score: +((ls[0] || 0) > 0),
+      fd20: +!!fd.play20, fdp20: +!!fd.pass20, fdscore: +!!fd.score,
+      lastwins: winner && last ? +(last === winner) : 0,
+    };
+    (teamLog[t] = teamLog[t] || []).push({ week: g.week, opp: o, v, gid: g.game_id });
+  }
+}
+
+// ---------- player game logs with roles ----------
+// role in each game: QB1 by attempts, RB1-2 by carries + targets, WR1-3 and TE1-2 by targets
+const ROLE_N = { QB: 1, RB: 2, WR: 3, TE: 2 };
+const posOf = (p) => (p.pos === "FB" || p.pos === "HB" ? "RB" : p.pos);
+const playerLog = {}; // id -> [{week, team, opp, role, s}]
+const roleLog = {};   // team -> week -> role -> stats   (what that offense's role player did)
+for (const g of box) {
+  for (const t of [g.away, g.home]) {
+    const opp = t === g.away ? g.home : g.away;
+    const mine = g.players.filter((p) => p.team === t);
+    const roles = {};
+    for (const pos in ROLE_N) {
+      const score = pos === "QB" ? (p) => p.pa + p.sk : pos === "RB" ? (p) => p.ra + p.tg : (p) => p.tg + p.recy / 100;
+      mine.filter((p) => posOf(p) === pos && score(p) > 0).sort((a, b) => score(b) - score(a))
+        .slice(0, ROLE_N[pos]).forEach((p, i) => (roles[p.id] = pos + (i + 1)));
+    }
+    roleLog[t] = roleLog[t] || {};
+    const byRole = (roleLog[t][g.week] = {});
+    for (const p of mine) {
+      const s = { pa: p.pa, pc: p.pc, py: p.py, ptd: p.ptd, ra: p.ra, ry: p.ry, rec: p.rec, recy: p.recy,
+        rry: p.ry + p.recy, td: +(p.rtd + p.rectd > 0) };
+      const role = roles[p.id] || null;
+      if (role) byRole[role] = s;
+      if (p.pa + p.ra + p.tg > 0) (playerLog[p.id] = playerLog[p.id] || []).push({ week: g.week, team: t, opp, role, s, pos: posOf(p) });
+    }
+  }
+}
+// a player's role now: rank his average usage (last 6 games with this team) among the team's
+// active players at his position, so an injured WR1 moves everyone up a spot
+const USAGE = { QB: (s) => s.pa, RB: (s) => s.ra + s.rec * 1.5, WR: (s) => s.rec * 3 + s.recy / 10, TE: (s) => s.rec * 3 + s.recy / 10 };
+function rolesFor(team) {
+  const by = {};
+  for (const p of model.teams[team].players) {
+    if (p.out || p.gone) continue;
+    const lg = (playerLog[p.id] || []);
+    const withTeam = lg.filter((x) => x.team === team);
+    const recent = (withTeam.length >= 2 ? withTeam : lg).slice(-6);
+    if (!recent.length) continue;
+    const pos = recent[recent.length - 1].pos;
+    if (!USAGE[pos]) continue;
+    const u = recent.reduce((a, x) => a + USAGE[pos](x.s), 0) / recent.length;
+    (by[pos] = by[pos] || []).push([p.id, u]);
+  }
+  const roles = {};
+  for (const pos in by) by[pos].sort((a, b) => b[1] - a[1]).slice(0, ROLE_N[pos]).forEach(([id], i) => (roles[id] = pos + (i + 1)));
+  return roles;
+}
+
+// ---------- line families ----------
+const range = (a, b, s) => { const r = []; for (let x = a; x <= b + 1e-9; x += s) r.push(+x.toFixed(1)); return r; };
+const PSTAT = {
+  py: { label: "Passing Yards", ladder: range(150, 325, 25), roles: ["QB"] },
+  pa: { label: "Pass Attempts", ladder: range(20, 42, 2), roles: ["QB"] },
+  pc: { label: "Pass Completions", ladder: range(14, 30, 2), roles: ["QB"] },
+  ptd: { label: "Passing TDs", ladder: [1, 2, 3], roles: ["QB"], noUnder: true },
+  ry: { label: "Rushing Yards", ladder: [10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100], roles: ["QB", "RB"] },
+  ra: { label: "Rush Attempts", ladder: [5, 8, 10, 12, 15, 18, 20], roles: ["RB"] },
+  rec: { label: "Receptions", ladder: range(2, 9, 1), roles: ["RB", "WR", "TE"] },
+  recy: { label: "Receiving Yards", ladder: [10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100], roles: ["RB", "WR", "TE"] },
+  rry: { label: "Rush + Rec Yards", ladder: range(25, 150, 25), roles: ["RB"] },
+  td: { label: "Anytime TD", ladder: [1], roles: ["RB", "WR", "TE"], binary: true },
+};
+const ODDS_STAT = { player_pass_yds: "py", player_rush_yds: "ry", player_reception_yds: "recy", player_receptions: "rec", player_anytime_td: "td" };
+// team lines: [key, metric, period label, ladder, direction(s)]
+const TSTAT = [
+  { key: "pts", label: "Team Total Points", ladder: range(10.5, 34.5, 1), period: "game" },
+  { key: "h1", label: "1st Half Team Total", ladder: range(3.5, 20.5, 1), period: "1H" },
+  { key: "h2", label: "2nd Half Team Total", ladder: range(3.5, 20.5, 1), period: "2H" },
+  { key: "q1", label: "1st Quarter Team Total", ladder: [0.5, 3.5, 6.5, 7.5, 10.5], period: "Q1" },
+];
+const BIN = [
+  { key: "first", label: "Scores First", period: "game" },
+  { key: "q1score", label: "Scores in the 1st Quarter", period: "Q1" },
+  { key: "fd20", label: "1st Drive - 20+ Yard Play", period: "drive1" },
+  { key: "fdp20", label: "1st Drive - 20+ Yard Passing Play", period: "drive1" },
+  { key: "fdscore", label: "Scores on 1st Drive", period: "drive1" },
+];
+
+const fmtLine = (x) => (Number.isInteger(x) ? x + ".0" : "" + x);
+const sgn = (x) => (x > 0 ? "+" + x : "" + x);
+const count = (vals, f) => [vals.filter(f).length, vals.length];
+const rate = (c) => (c[1] ? c[0] / c[1] : 0);
+const norm = (s) => String(s || "").toLowerCase().replace(/[.'’-]/g, "").replace(/\b(jr|sr|ii|iii|iv|v)\b/g, "").replace(/\s+/g, " ").trim();
+
+// share of a team's points scored in each period, from every team-game this season; used to turn the
+// simulated final scores into rough period scores (only to drop heavy favorites, never shown)
+const SHARES = [];
+for (const t in teamLog) for (const x of teamLog[t]) if (x.v.pts > 0) SHARES.push({ h1: x.v.h1 / x.v.pts, h2: x.v.h2 / x.v.pts, q1: x.v.q1 / x.v.pts });
+
+const target = model.target_week;
+const games = model.schedule.filter((g) => g.week === target && g.home_score == null);
+const out = { generated: new Date().toISOString(), season, week: target, games: [] };
+let nAgree = 0;
+
+for (const g of games) {
+  const oddsG = Object.values(odds.games || {}).find((o) => o.away === g.away && o.home === g.home) || {};
+  const weather = g.weather && g.weather.features ? g.weather.features : null;
+  const agg = Sim.simulateMany(model, { away: g.away, home: g.home, seed: 4242, weather }, N);
+  const n = agg.n;
+  const pModel = (arr, f) => { if (!arr) return null; let c = 0; for (let i = 0; i < n; i++) if (f(arr[i])) c++; return c / n; };
+  const scores = { [g.away]: agg.away, [g.home]: agg.home };
+  const periodP = (arr, k, f) => {
+    let c = 0;
+    for (let i = 0; i < n; i++) { const sh = SHARES[(i * 7919) % SHARES.length][k]; if (f(Math.round(arr[i] * sh))) c++; }
+    return c / n;
+  };
+  const groups = [], oneSide = [];
+
+  for (const [t, o] of [[g.away, g.home], [g.home, g.away]]) {
+    const lines = [];
+    const consider = (L) => {
+      // L: {who, pid, pos, label, side, posted, price, book, model, hit, allow, fam}
+      if (L.hit[1] < MIN_N || L.allow[1] < MIN_N) return;
+      const rh = rate(L.hit), ra = rate(L.allow);
+      if (L.model != null && L.model >= HEAVY) return;
+      if (L.est != null && L.est >= HEAVY) return;
+      if (L.posted && L.price != null && L.price <= POSTED_HEAVY) return;
+      if (rh >= HIT && ra >= HIT) lines.push(L);
+      else if (L.hit[1] >= ONE_SIDE_N && L.allow[1] >= ONE_SIDE_N && (rh >= ONE_SIDE_HI && ra <= ONE_SIDE_LO) || (ra >= ONE_SIDE_HI && rh <= ONE_SIDE_LO)) oneSide.push(Object.assign({ team: t, opp: o, gap: Math.abs(rh - ra) }, L));
+    };
+
+    // ---- team lines ----
+    const mine = (teamLog[t] || []).map((x) => x.v);
+    // what the opponent's defense allowed: the other team's numbers in each of the opponent's games
+    const allowed = (teamLog[o] || []).map((x) => (teamLog[x.opp] || []).find((y) => y.gid === x.gid)).filter(Boolean).map((y) => y.v);
+    const tm = scores[t], om = scores[o];
+    // spread: posted line first, then the alternate ladder
+    const spHome = oddsG.spread_home != null ? oddsG.spread_home : g.spread != null ? -g.spread : null;
+    const posted = spHome == null ? null : t === g.home ? spHome : -spHome;
+    const spreadLines = [];
+    if (posted != null) spreadLines.push({ line: posted, posted: true, price: t === g.home ? oddsG.spread_home_price : oddsG.spread_away_price, book: t === g.home ? oddsG.spread_home_book : oddsG.spread_away_book });
+    for (let x = -13.5; x <= 13.5; x += 1) spreadLines.push({ line: x });
+    for (const s of spreadLines) {
+      consider({ fam: "spread", who: t, teamLine: true, label: s.posted ? "Spread" : "Alternate Spread", side: sgn(s.line), posted: !!s.posted, price: s.price, book: s.book,
+        model: (() => { let c = 0; for (let i = 0; i < n; i++) if (tm[i] - om[i] + s.line > 0) c++; return c / n; })(),
+        hit: count(mine, (v) => v.margin + s.line > 0), allow: count(allowed, (v) => v.margin + s.line > 0), line: s.line });
+    }
+    for (const ts of TSTAT) for (const x of ts.ladder) for (const dir of ["Over", "Under"]) {
+      const f = dir === "Over" ? (v) => v[ts.key] > x : (v) => v[ts.key] < x;
+      consider({ fam: "t_" + ts.key + dir, who: t, teamLine: true, label: ts.label, side: `${dir} ${x}`, posted: false,
+        model: ts.key === "pts" ? pModel(tm, (y) => (dir === "Over" ? y > x : y < x)) : null,
+        est: ts.key === "pts" ? null : periodP(tm, ts.key, (y) => (dir === "Over" ? y > x : y < x)),
+        hit: count(mine, f), allow: count(allowed, f), line: dir === "Over" ? x : -x });
+    }
+    for (const b of BIN) for (const yes of [1, 0]) {
+      consider({ fam: "b_" + b.key, who: t, teamLine: true, label: b.label, side: yes ? "Yes" : "No", posted: false, model: null,
+        hit: count(mine, (v) => v[b.key] === yes), allow: count(allowed, (v) => v[b.key] === yes), line: 0 });
+    }
+
+    // ---- player lines ----
+    const props = (oddsG.props || []);
+    const roles = rolesFor(t);
+    for (const p of model.teams[t].players) {
+      if (p.out || p.gone) continue;
+      const role = roles[p.id];
+      if (!role) continue;
+      const pos = role.replace(/\d/, "");
+      const lg = (playerLog[p.id] || []);
+      if (lg.length < MIN_N) continue;
+      // the opponent's defense: the same role on every offense it faced
+      const allowedRole = (teamLog[o] || []).map((x) => (roleLog[x.opp] || {})[x.week]).filter(Boolean).map((r) => r[role]).filter(Boolean);
+      const simP = agg.players[p.id];
+      const arrOf = (k) => {
+        if (!simP) return null;
+        const S = simP.stats;
+        if (k === "rry") return S.ry.map((y, i) => y + S.recy[i]);
+        if (k === "td") return S.rtd.map((y, i) => y + S.rectd[i]);
+        return S[k];
+      };
+      for (const k in PSTAT) {
+        const st = PSTAT[k];
+        if (!st.roles.includes(pos)) continue;
+        const arr = arrOf(k);
+        if (!arr) continue;
+        const vals = lg.map((x) => x.s[k]), av = allowedRole.map((s) => s[k]);
+        const mk = (o2) => Object.assign({ fam: "p_" + p.id + "_" + k, who: p.name, pid: p.id, pos, role, stat: k }, o2);
+        // posted sportsbook line(s)
+        for (const pr of props.filter((x) => ODDS_STAT[x.market] === k && norm(x.player) === norm(p.name))) {
+          if (st.binary) {
+            consider(mk({ label: st.label, side: "Yes", posted: true, price: pr.over_price, book: pr.over_book,
+              model: pModel(arr, (y) => y >= 1), hit: count(vals, (y) => y >= 1), allow: count(av, (y) => y >= 1), line: 1 }));
+            continue;
+          }
+          consider(mk({ label: st.label, side: `Over ${pr.line}`, posted: true, price: pr.over_price, book: pr.over_book,
+            model: pModel(arr, (y) => y > pr.line), hit: count(vals, (y) => y > pr.line), allow: count(av, (y) => y > pr.line), line: pr.line }));
+          consider(mk({ label: st.label, side: `Under ${pr.line}`, posted: true, price: pr.under_price, book: pr.under_book,
+            model: pModel(arr, (y) => y < pr.line), hit: count(vals, (y) => y < pr.line), allow: count(av, (y) => y < pr.line), line: -pr.line }));
+        }
+        // alternate ladder: "25+ Receiving Yards" and "Under 4.5 Receptions"
+        for (const x of st.ladder) {
+          if (st.binary) {
+            consider(mk({ label: st.label, side: "Yes", posted: false, model: pModel(arr, (y) => y >= 1),
+              hit: count(vals, (y) => y >= 1), allow: count(av, (y) => y >= 1), line: 1 }));
+            continue;
+          }
+          consider(mk({ label: `${x}+ ${st.label}`, side: "", posted: false, model: pModel(arr, (y) => y >= x),
+            hit: count(vals, (y) => y >= x), allow: count(av, (y) => y >= x), line: x }));
+          if (!st.noUnder) {
+            const u = x - 0.5;
+            consider(mk({ label: st.label, side: `Under ${u}`, posted: false, model: pModel(arr, (y) => y < u),
+              hit: count(vals, (y) => y < u), allow: count(av, (y) => y < u), line: -u }));
+          }
+        }
+      }
+    }
+
+    // one line per player/team, bet and period: the posted line if it qualifies, otherwise the hardest one
+    const best = {};
+    const hardness = (L) => (L.model != null ? L.model : Math.min(rate(L.hit), rate(L.allow)));
+    for (const L of lines) {
+      const fam = L.fam.replace(/(Over|Under)$/, "");
+      const cur = best[fam];
+      if (!cur || (L.posted && !cur.posted) || (L.posted === cur.posted && hardness(L) < hardness(cur))) best[fam] = L;
+    }
+    const kept = Object.values(best).sort((a, b) => Math.min(rate(b.hit), rate(b.allow)) - Math.min(rate(a.hit), rate(a.allow)) || (rate(b.hit) + rate(b.allow)) - (rate(a.hit) + rate(a.allow)));
+    nAgree += kept.length;
+    groups.push({ team: t, opp: o, lines: kept.map(clean) });
+  }
+  // the single biggest disagreement in the game
+  oneSide.sort((a, b) => b.gap - a.gap || (b.posted ? 1 : 0) - (a.posted ? 1 : 0) || b.hit[1] + b.allow[1] - a.hit[1] - a.allow[1]);
+  out.games.push({ game_id: g.game_id, away: g.away, home: g.home, date: g.date, time: g.time, groups,
+    one_side: oneSide.length ? Object.assign(clean(oneSide[0]), { team: oneSide[0].team, opp: oneSide[0].opp }) : null });
+}
+
+function clean(L) {
+  const o = { who: L.who, label: L.label, side: L.side, posted: L.posted, hit: L.hit, allow: L.allow };
+  if (L.pid) Object.assign(o, { pid: L.pid, pos: L.pos, role: L.role });
+  if (L.teamLine) o.team_line = true;
+  if (L.price != null) Object.assign(o, { price: L.price, book: L.book });
+  if (L.model != null) o.model = +L.model.toFixed(3);
+  return o;
+}
+
+fs.writeFileSync(outPath, JSON.stringify(out));
+console.log(`agree: week ${target}, ${out.games.length} games, ${nAgree} lines where both sides agree`);

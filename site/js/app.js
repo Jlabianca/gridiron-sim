@@ -201,6 +201,7 @@
       if (t.dataset.tab === "proj") projMode();
       if (t.dataset.tab === "score") loadScorecard();
       if (t.dataset.tab === "edges") loadEdges();
+      if (t.dataset.tab === "agree") loadAgree();
       if (t.dataset.tab === "live") renderGameDay();
       if (t.dataset.tab === "fantasy") loadFantasy();
       if (t.dataset.tab === "season") loadSeason();
@@ -1460,7 +1461,101 @@
   // ---------------- player panel ----------------
   let plogs = null, plogsLoading = null;
   const pd = { pid: null, stat: null, line: null, range: "L10", cmp: null, picking: false };
-  const PSTAT = { fp: "Fantasy pts", pry: "Pass+Rush yds", py: "Pass yds", pc: "Completions", ptd: "Pass TD", pint: "INT", ry: "Rush yds", ra: "Carries",
+  // ---------------- both sides agree ----------------
+  const NICK = { ARI: "Cardinals", ATL: "Falcons", BAL: "Ravens", BUF: "Bills", CAR: "Panthers", CHI: "Bears", CIN: "Bengals", CLE: "Browns",
+    DAL: "Cowboys", DEN: "Broncos", DET: "Lions", GB: "Packers", HOU: "Texans", IND: "Colts", JAX: "Jaguars", KC: "Chiefs", LA: "Rams", LAC: "Chargers",
+    LV: "Raiders", MIA: "Dolphins", MIN: "Vikings", NE: "Patriots", NO: "Saints", NYG: "Giants", NYJ: "Jets", PHI: "Eagles", PIT: "Steelers",
+    SEA: "Seahawks", SF: "49ers", TB: "Buccaneers", TEN: "Titans", WAS: "Commanders" };
+  let agree = null, agreeLoading = null;
+  const ag = { kind: "", posted: false };
+  function loadAgree() {
+    if (!agreeLoading) {
+      agreeLoading = fetch("data/agree.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)).then((d) => (agree = d)).catch(() => null);
+      $("agKind").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+        ag.kind = b.dataset.v; $("agKind").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); renderAgree();
+      }));
+      $("agPosted").onchange = () => { ag.posted = $("agPosted").checked; renderAgree(); };
+    }
+    agreeLoading.then(renderAgree);
+  }
+  function agKickoff(g) {
+    const d = new Date(g.date + "T" + (g.time || "13:00") + ":00");
+    const day = d.toLocaleDateString("en-US", { weekday: "short" });
+    const [h, m] = (g.time || "13:00").split(":").map(Number);
+    return `${day} · ${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"} ET`;
+  }
+  function agLineText(l, tm) {
+    if (l.team_line) return `<b>${NICK[l.who] || l.who}</b> · ${l.label}${l.side ? " · " + l.side : ""}`;
+    const name = `<span class="plink" data-pid="${l.pid}" data-stat="${agStat(l)}" data-line="${agPanelLine(l)}">${l.who}</span>`;
+    return `<b>${name}</b> <span class="ag-pos">${l.pos}</span> · ${l.side ? l.side + " " + l.label : l.label}`;
+  }
+  // which player-panel stat and line match a row, so clicking a name opens the right chart
+  function agStat(l) {
+    const map = { "Passing Yards": "py", "Pass Attempts": "pa", "Pass Completions": "pc", "Passing TDs": "ptd", "Rushing Yards": "ry",
+      "Rush Attempts": "ra", "Receptions": "rec", "Receiving Yards": "recy", "Rush + Rec Yards": "rry", "Anytime TD": "td" };
+    const k = Object.keys(map).find((x) => l.label === x || l.label.endsWith(" " + x));
+    return k ? map[k] : "";
+  }
+  function agPanelLine(l) {
+    const m = /^(\d+)\+/.exec(l.label);
+    if (m) return +m[1] - 0.5;
+    const u = /(Over|Under) ([\d.]+)/.exec(l.side || "");
+    return u ? +u[2] : 0.5;
+  }
+  function agBars(l) {
+    const pct = (c) => (c[1] ? Math.round((c[0] / c[1]) * 100) : 0);
+    return `<div class="ag-bars">
+      <div class="ag-track"><i class="g" style="width:${pct(l.hit)}%"></i></div><span class="ag-n g">${l.hit[0]} of ${l.hit[1]}</span>
+      <div class="ag-track"><i class="b" style="width:${pct(l.allow)}%"></i></div><span class="ag-n b">${l.allow[0]} of ${l.allow[1]}</span>
+    </div>`;
+  }
+  function agTags(l) {
+    const t = [];
+    if (l.posted) t.push(`<span class="ag-tag book">sportsbook${l.price != null ? " " + (l.price > 0 ? "+" + l.price : l.price) : ""}${l.book ? " · " + l.book : ""}</span>`);
+    else t.push(`<span class="ag-tag">alt line</span>`);
+    if (l.model != null) t.push(`<span class="ag-tag">model ${Math.round(l.model * 100)}%</span>`);
+    if (l.role) t.push(`<span class="ag-tag">${l.role}</span>`);
+    return `<div class="ag-tags">${t.join("")}</div>`;
+  }
+  function renderAgree() {
+    const box = $("agGames");
+    if (!agree || !agree.games) { box.innerHTML = `<p class="dim">No data yet. It's built with each site refresh.</p>`; return; }
+    $("agKicker").textContent = `${agree.season} season · week ${agree.week}`;
+    const keep = (l) => (!ag.kind || (ag.kind === "team" ? l.team_line : !l.team_line)) && (!ag.posted || l.posted);
+    let html = "";
+    const games = agree.games.slice().sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
+    for (const g of games) {
+      const groups = g.groups.map((gr) => Object.assign({}, gr, { lines: gr.lines.filter(keep) }));
+      const n = groups.reduce((a, gr) => a + gr.lines.length, 0);
+      const one = g.one_side && keep(g.one_side) ? g.one_side : null;
+      if (!n && !one) continue;
+      html += `<article class="ag-card">
+        <header class="ag-head"><h2>${NICK[g.away]} @ ${NICK[g.home]}</h2><span class="ag-when">${agKickoff(g)} · ${n} line${n === 1 ? "" : "s"}</span></header>
+        <div class="ag-legend"><span><i class="g"></i>This season</span><span><i class="b"></i>Defense allowed it</span></div>`;
+      for (const gr of groups) {
+        if (!gr.lines.length) continue;
+        const shown = gr.lines.slice(0, 8), more = gr.lines.slice(8);
+        const row = (l) => `<div class="ag-row">${`<div class="ag-line">${agLineText(l)}</div>`}${agBars(l)}${agTags(l)}</div>`;
+        html += `<section class="ag-team"><div class="ag-th"><h3>${NICK[gr.team]}</h3><span>vs ${gr.opp} defense · same role</span></div>
+          <div class="ag-rule" style="background:${col(gr.team)}"></div>
+          ${shown.map(row).join("")}
+          ${more.length ? `<details class="ag-more"><summary>${more.length} more</summary>${more.map(row).join("")}</details>` : ""}
+        </section>`;
+      }
+      if (one) {
+        const r = (c) => `${c[0]} of ${c[1]}`;
+        const teamHigh = one.hit[0] / one.hit[1] >= one.allow[0] / one.allow[1];
+        const what = one.team_line ? `${NICK[one.who] || one.who} · ${one.label}${one.side ? " · " + one.side : ""}`
+          : `<span class="plink" data-pid="${one.pid}" data-stat="${agStat(one)}" data-line="${agPanelLine(one)}">${one.who}</span> · ${one.side ? one.side + " " + one.label : one.label}`;
+        html += `<div class="ag-one"><div class="ag-one-k">Only one side agrees</div>
+          <p>${what}: ${teamHigh ? `${r(one.hit)}, but ${one.opp} has allowed it just ${r(one.allow)}.` : `${one.opp} has allowed it ${r(one.allow)}, but it's hit just ${r(one.hit)} this season.`}</p></div>`;
+      }
+      html += `</article>`;
+    }
+    box.innerHTML = html || `<p class="dim">Nothing matches these filters this week.</p>`;
+  }
+
+  const PSTAT = { fp: "Fantasy pts", pry: "Pass+Rush yds", py: "Pass yds", pa: "Pass att", pc: "Completions", ptd: "Pass TD", pint: "INT", ry: "Rush yds", ra: "Carries",
     recy: "Rec yds", rec: "Receptions", tg: "Targets", rry: "Rush+Rec yds", td: "TDs" };
   const statVal = (e, k) => (k === "fp" ? Math.round(NFLSim.fantasyPoints(e, ft.fmt) * 10) / 10 : k === "pry" ? (e.py || 0) + (e.ry || 0) : k === "rry" ? (e.ry || 0) + (e.recy || 0) : k === "td" ? (e.rtd || 0) + (e.rectd || 0) : e[k] || 0);
   const projCache = {};
@@ -1553,7 +1648,7 @@
   function renderPlayerCompare() {
     const ids = [pd.pid, pd.cmp], metas = ids.map(playerMeta), colors = [col(metas[0].team), col(metas[1].team) === col(metas[0].team) ? "#e8eef5" : col(metas[1].team)];
     const posOf = (m, id) => m.pos || (plogs[id] || {}).pos || "";
-    const statsAll = ["fp", "py", "pry", "pc", "ptd", "pint", "ry", "ra", "recy", "rec", "tg", "rry", "td"];
+    const statsAll = ["fp", "py", "pry", "pa", "pc", "ptd", "pint", "ry", "ra", "recy", "rec", "tg", "rry", "td"];
     // only stats that are a real part of at least one player's game (2+ games with a nonzero value)
     const avail = statsAll.filter((k) => ids.some((id) => ((plogs[id] && plogs[id].log) || []).filter((e) => statVal(e, k) > 0).length >= 2));
     if (!pd.stat || !avail.includes(pd.stat)) pd.stat = avail.includes("fp") ? "fp" : avail[0];
@@ -1624,7 +1719,7 @@
   function renderPlayerSingle() {
     const pid = pd.pid, meta = playerMeta(pid), L = (plogs[pid] && plogs[pid].log) || [];
     const pos = meta.pos || (plogs[pid] || {}).pos || "";
-    const statsFor = pos === "QB" ? ["py", "pry", "pc", "ptd", "pint", "ry", "fp"] : pos === "RB" ? ["ry", "ra", "recy", "rec", "rry", "td", "fp"] : ["recy", "rec", "tg", "rry", "td", "fp"];
+    const statsFor = pos === "QB" ? ["py", "pry", "pa", "pc", "ptd", "pint", "ry", "fp"] : pos === "RB" ? ["ry", "ra", "recy", "rec", "rry", "td", "fp"] : ["recy", "rec", "tg", "rry", "td", "fp"];
     const avail = statsFor.filter((k) => L.some((e) => statVal(e, k) > 0));
     if (!pd.stat || !PSTAT[pd.stat]) pd.stat = avail[0] || statsFor[0];
     const k = pd.stat;

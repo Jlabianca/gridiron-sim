@@ -636,7 +636,7 @@
   }
 
   // compact per-player results: d = sorted (for quantiles/over %), r = per-sim in sim order (for parlays)
-  const SUM_KEYS = ["py", "pc", "ptd", "pint", "ra", "ry", "rec", "recy", "pts"];
+  const SUM_KEYS = ["py", "pa", "pc", "ptd", "pint", "ra", "ry", "rec", "recy", "pts"];
   function summarize(agg) {
     const players = {};
     for (const id in agg.players) {
