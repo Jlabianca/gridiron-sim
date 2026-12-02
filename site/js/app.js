@@ -1064,7 +1064,7 @@
   }
 
   // ---------------- parlay builder ----------------
-  const STAT_NAMES = { pry: "pass+rush yds", py: "pass yds", pc: "completions", ptd: "pass TDs", pint: "INTs", ra: "rush att", ry: "rush yds", rec: "receptions", recy: "rec yds", rry: "rush+rec yds", pts: "kicker pts" };
+  const STAT_NAMES = { pry: "pass+rush yds", py: "pass yds", pa: "pass att", pc: "completions", td: "TDs", ptd: "pass TDs", pint: "INTs", ra: "rush att", ry: "rush yds", rec: "receptions", recy: "rec yds", rry: "rush+rec yds", pts: "kicker pts" };
   function legPlayers() {
     return Object.values(projResult.players).filter((p) => p.d.py[p.d.py.length - 1] > 0 || p.d.rry[p.d.rry.length - 1] > 0 || p.d.pts[p.d.pts.length - 1] > 0)
       .sort((a, b) => (a.team === b.team ? 0 : a.team === cur.away ? -1 : 1) || meanOf(b.r.rry) + meanOf(b.r.py) - meanOf(a.r.rry) - meanOf(a.r.py));
@@ -1801,13 +1801,20 @@
     }).join("");
 
     const nx = nextGame(meta.team);
+    // "+ Over" / "+ Under": put this player, stat and line in the bet slip for his next game
+    let slipBtns = "";
+    if (nx && nx.home_score == null && !meta.out && k !== "fp" && k !== "tg") {
+      const game = `${nx.away}@${nx.home}`;
+      const legFor = (dir) => (k === "td" && dir === "over" && line === 0.5 ? { game, type: "td", pid } : { game, type: "prop", pid, stat: k, dir, line });
+      slipBtns = `<span class="pd-slip">${legBtn(legFor("over"), "+ Over", `Add ${meta.name} over ${line} ${PSTAT[k]} to the bet slip`)}${k === "td" && line === 0.5 ? "" : legBtn(legFor("under"), "+ Under", `Add ${meta.name} under ${line} ${PSTAT[k]} to the bet slip`)}</span>`;
+    }
     $("pd").style.setProperty("--tm", col(meta.team));
     $("pd").innerHTML = `<button class="pd-x" title="Close (Esc)">✕</button>
       <h3 class="pd-name">${meta.name}</h3>
       <div class="pd-sub"><span style="color:${col(meta.team)}">${meta.team}</span> · ${pos}${meta.status ? `<span class="st">${meta.status}</span>` : ""}${meta.out && !meta.status ? `<span class="st">not active</span>` : ""}</div>
       ${nx ? `<div class="pd-next">Next: ${nx.away === meta.team ? "@ " + nx.home : "vs " + nx.away} · ${new Date(nx.date + "T12:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${nx.time || ""}</div>` : ""}
       <div class="pd-chips">${avail.map((s) => `<button data-s="${s}" class="${s === k ? "on" : ""}">${PSTAT[s]}</button>`).join("") || '<span class="dim">No stats recorded yet</span>'}</div>
-      <div class="pd-ctl"><label>Line <input id="pdLine" type="number" step="0.5" value="${line}"></label>
+      <div class="pd-ctl"><label>Line <input id="pdLine" type="number" step="0.5" value="${line}"></label>${slipBtns}
         <div class="seg" id="pdRange">${[["L5", "Last 5"], ["L10", "Last 10"], ["season", String(season)], ["last", String(season - 1)]].map(([v, t]) => `<button data-v="${v}" class="${pd.range === v ? "on" : ""}">${t}</button>`).join("")}</div></div>
       <div class="pd-chart"><svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>
       <div class="pd-cards">

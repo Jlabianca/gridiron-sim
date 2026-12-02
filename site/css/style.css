@@ -552,3 +552,5 @@ table.fv-ts td.hi { color: var(--good); font-weight: 700; }
   .ag-team + .ag-team { border-left: 0; border-top: 1px solid var(--line); }
   .ag-legend { margin-left: 0; width: 100%; }
 }
+.pd-slip { display: inline-flex; gap: 6px; }
+.pd-slip .addslip { margin-left: 0; padding: 5px 11px; font-size: 12px; }
