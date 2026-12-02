@@ -102,8 +102,12 @@ def main():
         def pl(pid, nm, tm):
             if pid not in P:
                 P[pid] = dict(id=pid, name=name(pid, nm), team=tm, pos=pos.get(pid, "") if isinstance(pos.get(pid, ""), str) else "",
-                              pc=0, pa=0, py=0, ptd=0, pint=0, sk=0, ra=0, ry=0, rtd=0, rlong=0, tg=0, rec=0, recy=0, rectd=0, reclong=0)
+                              pc=0, pa=0, py=0, ptd=0, pint=0, sk=0, ra=0, ry=0, rtd=0, rlong=0, tg=0, rec=0, recy=0, rectd=0, reclong=0,
+                              q={k: [0, 0, 0, 0, 0] for k in ("ra", "ry", "rec", "recy")})   # by quarter, index 4 = overtime
             return P[pid]
+
+        def qi(r):
+            return min(int(r.qtr), 5) - 1 if not pd.isna(r.qtr) else 3
         ps = sc[sc.play_type == "pass"]
         for r in ps.itertuples():
             if isinstance(r.passer_player_id, str):
@@ -119,11 +123,13 @@ def main():
                 if r.complete_pass == 1:
                     y = 0 if pd.isna(r.receiving_yards) else int(r.receiving_yards)
                     q["rec"] += 1; q["recy"] += y; q["reclong"] = max(q["reclong"], y); q["rectd"] += int(r.pass_touchdown == 1)
+                    q["q"]["rec"][qi(r)] += 1; q["q"]["recy"][qi(r)] += y
         for r in sc[sc.play_type == "run"].itertuples():
             if isinstance(r.rusher_player_id, str):
                 p = pl(r.rusher_player_id, r.rusher_player_name, r.posteam)
                 y = 0 if pd.isna(r.rushing_yards) else int(r.rushing_yards)
                 p["ra"] += 1; p["ry"] += y; p["rlong"] = max(p["rlong"], y); p["rtd"] += int(r.rush_touchdown == 1)
+                p["q"]["ra"][qi(r)] += 1; p["q"]["ry"][qi(r)] += y
         kick = {}
         for r in g[g.play_type.isin(["field_goal", "extra_point"]) & g.kicker_player_id.notna()].itertuples():
             k = kick.setdefault(r.kicker_player_id, dict(id=r.kicker_player_id, name=name(r.kicker_player_id, r.kicker_player_name), team=r.posteam, fgm=0, fga=0, long=0, xpm=0, xpa=0))

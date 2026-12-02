@@ -11,13 +11,13 @@
 //   3. alternate "X+" ladders that match what FanDuel/DraftKings actually offer (40+ rush + rec, not 25+)
 // Every line gets an estimated price: half the model's chance, half the recent hit rate (books lean
 // heavily on recent form, so the model alone runs too long on steady players). Lines estimated at
-// 80% or more (about -400 or shorter), or posted at -400 or shorter, are dropped as heavy favorites.
+// 83% or more (about -500 or shorter), or posted at -500 or shorter, are dropped as heavy favorites.
 const fs = require("fs");
 const path = require("path");
 const Sim = require("../site/js/sim.js");
 const [modelPath, oddsPath, boxDir, outPath, nArg] = process.argv.slice(2);
 const N = +nArg || 2000;
-const HIT = 0.75, MIN_N = 5, HEAVY = 0.8, POSTED_HEAVY = -400, ONE_SIDE_N = 8, RECENT = 8;
+const HIT = 0.75, MIN_N = 5, HEAVY = 0.83, POSTED_HEAVY = -500, ONE_SIDE_N = 8, RECENT = 8;
 const ONE_SIDE_HI = 0.8, ONE_SIDE_LO = 0.4;
 
 const model = JSON.parse(fs.readFileSync(modelPath));
@@ -25,6 +25,12 @@ const odds = fs.existsSync(oddsPath) ? JSON.parse(fs.readFileSync(oddsPath)) : {
 const season = model.season;
 const files = fs.readdirSync(boxDir).filter((f) => f.startsWith(season + "_") && f.endsWith(".json"));
 const box = files.map((f) => JSON.parse(fs.readFileSync(path.join(boxDir, f)))).sort((a, b) => a.week - b.week);
+
+// periods: index into the linescore (4 = overtime, which counts toward the 2nd half but not the 4th quarter)
+const PER = { h1: [0, 1], h2: [2, 3, 4], q1: [0], q2: [1], q3: [2], q4: [3] };
+const PER_NAME = { h1: "1st Half", h2: "2nd Half", q1: "1st Quarter", q2: "2nd Quarter", q3: "3rd Quarter", q4: "4th Quarter" };
+const PER_SHORT = { h1: "1H", h2: "2H", q1: "Q1", q2: "Q2", q3: "Q3", q4: "Q4" };
+const sumIdx = (arr, idx) => idx.reduce((a, i) => a + ((arr || [])[i] || 0), 0);
 
 // ---------- team game logs ----------
 const teamLog = {}; // team -> [{week, opp, v:{metric:value}}]
@@ -43,6 +49,10 @@ for (const g of box) {
       fd20: +!!fd.play20, fdp20: +!!fd.pass20, fdscore: +!!fd.score,
       lastwins: winner && last ? +(last === winner) : 0,
     };
+    for (const per in PER) {
+      const a = sumIdx(ls, PER[per]), b = sumIdx(ols, PER[per]);
+      v["t_" + per] = a; v["g_" + per] = a + b; v["m_" + per] = a - b;
+    }
     (teamLog[t] = teamLog[t] || []).push({ week: g.week, opp: o, v, gid: g.game_id });
   }
 }
@@ -67,7 +77,7 @@ for (const g of box) {
     const byRole = (roleLog[t][g.week] = {});
     for (const p of mine) {
       const s = { pa: p.pa, pc: p.pc, py: p.py, ptd: p.ptd, ra: p.ra, ry: p.ry, rec: p.rec, recy: p.recy,
-        rry: p.ry + p.recy, td: +(p.rtd + p.rectd > 0) };
+        rry: p.ry + p.recy, td: +(p.rtd + p.rectd > 0), q: p.q || null };
       const role = roles[p.id] || null;
       if (role) byRole[role] = s;
       if (p.pa + p.ra + p.tg > 0) (playerLog[p.id] = playerLog[p.id] || []).push({ week: g.week, team: t, opp, role, s, pos: posOf(p) });
@@ -125,6 +135,7 @@ const BIN = [
   { key: "fd20", label: "1st Drive - 20+ Yard Play", period: "drive1" },
   { key: "fdp20", label: "1st Drive - 20+ Yard Passing Play", period: "drive1" },
   { key: "fdscore", label: "Scores on 1st Drive", period: "drive1" },
+  { key: "lastwins", label: "Will the Team That Scores Last Win the Game?", period: "game", game: true },
 ];
 
 const fmtLine = (x) => (Number.isInteger(x) ? x + ".0" : "" + x);
@@ -136,11 +147,31 @@ const norm = (s) => String(s || "").toLowerCase().replace(/[.'’-]/g, "").repla
 // share of a team's points scored in each period, from every team-game this season; used to turn the
 // simulated final scores into rough period scores (only to drop heavy favorites, never shown)
 const SHARES = [];
-for (const t in teamLog) for (const x of teamLog[t]) if (x.v.pts > 0) SHARES.push({ h1: x.v.h1 / x.v.pts, h2: x.v.h2 / x.v.pts, q1: x.v.q1 / x.v.pts });
+for (const t in teamLog) for (const x of teamLog[t]) if (x.v.pts > 0) {
+  const sh = { h1: x.v.h1 / x.v.pts, h2: x.v.h2 / x.v.pts, q1: x.v.q1 / x.v.pts };
+  for (const per in PER) sh["t_" + per] = x.v["t_" + per] / x.v.pts;
+  SHARES.push(sh);
+}
+// how a player's game splits across periods (from every player-game with a real workload), used to
+// turn simulated game totals into rough period numbers
+const PSTATS_Q = { ry: "Rushing Yards", recy: "Receiving Yards", rec: "Receptions" };
+const FRAC = {};
+for (const k in PSTATS_Q) {
+  FRAC[k] = [];
+  for (const id in playerLog) for (const x of playerLog[id]) {
+    const tot = x.s[k], q = x.s.q && x.s.q[k];
+    if (!q || tot < (k === "rec" ? 3 : 30)) continue;
+    const f = {};
+    for (const per in PER) f[per] = sumIdx(q, PER[per]) / tot;
+    FRAC[k].push(f);
+  }
+}
+const perVal = (s2, k, per) => (s2.q && s2.q[k] ? sumIdx(s2.q[k], PER[per]) : null);
 
 const BASE = {};
 for (const b of BIN) { let c = 0, m = 0; for (const t in teamLog) for (const x of teamLog[t]) { m++; c += x.v[b.key]; } BASE[b.key] = m ? c / m : 0.5; }
 const half = (x) => Math.floor(x) + 0.5;           // 23.2 -> 23.5, a book-style line
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 const median = (a) => { const s2 = a.slice().sort((x, y) => x - y); return s2.length ? s2[Math.floor((s2.length - 1) / 2)] : 0; };
 
 const target = model.target_week;
@@ -206,10 +237,63 @@ for (const g of games) {
       }
     }
     for (const b of BIN) for (const yes of [1, 0]) {
+      if (b.game && t !== g.away) continue;           // game-wide bets are listed once, under the away team
       const f = (v) => v[b.key] === yes, base = yes ? BASE[b.key] : 1 - BASE[b.key];
       const recent = count(recentT, f);
       consider({ fam: "b_" + b.key, who: t, teamLine: true, label: b.label, side: yes ? "Yes" : "No", posted: false,
         est: 0.5 * base + 0.5 * rate(recent), hit: count(mine, f), allow: count(allowed, f), recent, line: 0 });
+    }
+
+    // ---- halves and quarters: team totals, game totals and spreads (with alternate lines) ----
+    const L_ = SHARES.length;
+    const perSim = (per) => {   // simulated period points for this team and the opponent
+      const T = new Int16Array(n), O = new Int16Array(n);
+      for (let i = 0; i < n; i++) { T[i] = Math.round(tm[i] * SHARES[(i * 7919) % L_]["t_" + per]); O[i] = Math.round(om[i] * SHARES[(i * 104729 + 13) % L_]["t_" + per]); }
+      return [T, O];
+    };
+    const frac = (arr, f) => { let c = 0; for (let i = 0; i < arr.length; i++) if (f(arr[i], i)) c++; return c / arr.length; };
+    for (const per in PER) {
+      const [T, O] = perSim(per), isHalf = per[0] === "h";
+      // team total for the period
+      const tMain = half((mean(Array.from(T)) + mean(recentT.map((v) => v["t_" + per]))) / 2);
+      for (const x of isHalf ? range(Math.max(0.5, tMain - 8), tMain + 8, 1) : [tMain]) for (const dir of ["Over", "Under"]) {
+        const f = dir === "Over" ? (v) => v["t_" + per] > x : (v) => v["t_" + per] < x;
+        consider({ fam: "tt_" + per + "_" + dir, who: t, teamLine: true, label: `${x === tMain ? "" : "Alt "}${PER_NAME[per]} Team Total`, side: `${dir} ${x}`, posted: false, estMain: x === tMain,
+          model: frac(T, (y) => (dir === "Over" ? y > x : y < x)), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: 0 });
+      }
+      // period spread: "Chiefs 2nd Half Spread +3.5"
+      const M = Array.from(T, (y, i) => y - O[i]);
+      const sMain = half(-median(M));
+      for (const x of range(sMain - (isHalf ? 6 : 2), sMain + (isHalf ? 6 : 2), 1)) {
+        const f = (v) => v["m_" + per] + x > 0;
+        consider({ fam: "sp_" + per, who: t, teamLine: true, label: `${x === sMain ? "" : "Alt "}${PER_NAME[per]} Spread`, side: sgn(x), posted: false, estMain: x === sMain,
+          model: frac(M, (y) => y + x > 0), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: 0 });
+      }
+      // game total for the period (both teams), listed once under the away team
+      if (t === g.away) {
+        const G = Array.from(T, (y, i) => y + O[i]);
+        const gMain = half((mean(G) + mean(recentT.map((v) => v["g_" + per]))) / 2);
+        for (const x of range(Math.max(0.5, gMain - (isHalf ? 10 : 4)), gMain + (isHalf ? 10 : 4), 1)) for (const dir of ["Over", "Under"]) {
+          const f = dir === "Over" ? (v) => v["g_" + per] > x : (v) => v["g_" + per] < x;
+          consider({ fam: "gt_" + per + "_" + dir, who: t, teamLine: true, label: x === gMain ? `${PER_NAME[per]} Total` : `Total Alternate - ${PER_NAME[per]}`, side: `${dir} ${x}`, posted: false, estMain: x === gMain, gameWide: true,
+            model: frac(G, (y) => (dir === "Over" ? y > x : y < x)), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: 0 });
+        }
+      }
+    }
+    // full-game total (both teams): posted line plus alternates, under the away team
+    if (t === g.away) {
+      const G = Array.from(tm, (y, i) => y + om[i]);
+      const gp = oddsG.total != null ? oddsG.total : g.total;
+      const opts = [];
+      if (gp != null) opts.push({ x: gp, posted: true, prices: { Over: [oddsG.over_price, oddsG.over_book], Under: [oddsG.under_price, oddsG.under_book] } });
+      const gMain = gp != null ? gp : half(median(G));
+      for (const x of range(gMain - 10, gMain + 10, 1)) if (x !== gp) opts.push({ x });
+      for (const o2 of opts) for (const dir of ["Over", "Under"]) {
+        const x = o2.x, f = dir === "Over" ? (v) => v.tot > x : (v) => v.tot < x;
+        const pr = o2.posted && oddsG.total != null ? o2.prices[dir] : [null, null];
+        consider({ fam: "gt_game_" + dir, who: t, teamLine: true, label: o2.posted ? "Total" : "Alternate Total", side: `${dir} ${x}`, posted: !!(o2.posted && oddsG.total != null), price: pr[0], book: pr[1],
+          gameWide: true, model: frac(G, (y) => (dir === "Over" ? y > x : y < x)), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: 0 });
+      }
     }
 
     // ---- player lines ----
@@ -262,6 +346,27 @@ for (const g of games) {
         // 3) alternate ladder: "40+ Rush + Rec Yards"
         for (const x of st.ladder)
           consider(mk(Object.assign({ label: `${x}+ ${st.label}`, side: "", posted: false, line: x }, line3((y) => y >= x))));
+        // 4) half and quarter props: "Q2 Over 6.5 Rushing Yards"
+        // books only post these for the main pieces: RB1 rushing, and receiving for WR1, WR2, TE1 and RB1
+        const qOK = k === "ry" ? role === "RB1" : ["WR1", "WR2", "TE1", "RB1"].includes(role);
+        if (PSTATS_Q[k] && FRAC[k].length && qOK) {
+          const FR = FRAC[k];
+          for (const per in PER) {
+            const pvals = lg.map((x) => perVal(x.s, k, per)).filter((v) => v != null), pav = allowedRole.map((s2) => perVal(s2, k, per)).filter((v) => v != null);
+            if (pvals.length < MIN_N) continue;
+            const sim = Array.from(arr, (y, i) => Math.round(y * FR[(i * 7919) % FR.length][per]));
+            const prv = pvals.slice(-RECENT);
+            const main = half((median(sim) + median(prv)) / 2);
+            // realistic period lines: yards 4.5+, receptions only for halves at 1.5+
+            if (k === "rec" ? per[0] !== "h" || main < 1.5 : main < 4.5) continue;
+            for (const dir of ["Over", "Under"]) {
+              const f = dir === "Over" ? (y) => y > main : (y) => y < main;
+              let c = 0; for (const y of sim) if (f(y)) c++;
+              consider(mk({ fam: "p_" + p.id + "_" + k + "_" + per, label: PSTATS_Q[k], per: PER_SHORT[per], side: `${dir} ${main}`, posted: false, estMain: true,
+                model: c / sim.length, hit: count(pvals, f), allow: count(pav, f), recent: count(prv, f), line: 0 }));
+            }
+          }
+        }
       }
     }
 
@@ -291,6 +396,8 @@ function clean(L) {
   if (L.model != null) o.model = +L.model.toFixed(3);
   if (!L.posted && L.est != null) o.est = +L.est.toFixed(3);
   if (L.estMain) o.est_main = true;
+  if (L.per) o.per = L.per;
+  if (L.gameWide) o.game_wide = true;
   return o;
 }
 
