@@ -29,6 +29,7 @@
     <button class="tab" data-tab="roster" role="tab">Injuries / usage</button>
     <button class="tab" data-tab="season" role="tab">Season</button>
     <button class="tab" data-tab="agree" role="tab">Both sides agree</button>
+    <button class="tab" data-tab="bets" role="tab">My bets</button>
     <!-- Edge board tab is hidden; its data still feeds Today's bets, the picker badges and player cards -->
     <button class="tab" data-tab="edges" role="tab" hidden>Edge board</button>
     <button class="tab" data-tab="score" role="tab">Scorecard</button>
@@ -212,6 +213,37 @@
       <label class="chk"><input type="checkbox" id="agPosted"> sportsbook lines only</label>
     </div>
     <div id="agGames" class="ag-games"></div>
+  </section>
+
+  <!-- MY BETS -->
+  <section id="tab-bets" class="pane">
+    <div class="edhead">
+      <div><h2>My bets</h2><p class="mono dim">Track what you bet. Bets saved from the slip grade themselves from final scores and box scores.</p></div>
+      <details class="edhelp"><summary>How it works</summary>
+        <p><b>Saving a bet:</b> build it in the bet slip (🧾), enter your book's odds, stake and book, then tap <b>Save to My bets</b>. Or add any bet by hand with <b>+ Add a bet</b>.</p>
+        <p><b>Grading:</b> game lines settle as soon as the final score is in; player props settle when the box score posts (usually a few hours after the game). A player who doesn't play voids his leg, like at the books. If a parlay leg pushes or is voided, the parlay is repriced; when the leg prices aren't known you'll be asked to enter what it paid. Bets you add by hand you settle yourself with <b>Edit</b>.</p>
+        <p><b>Your bets live in this browser on this device.</b> They don't sync between your phone and computer. Use <b>Back up</b> now and then, and <b>Restore</b> to bring them to another device. On iPhone, add the site to your home screen (Share → Add to Home Screen): Safari can clear saved data for sites you haven't opened in a while, but not for home-screen apps.</p>
+        <p><b>Model expected</b> adds up the model's chance for each settled bet, so you can see whether you're beating what the model thought.</p>
+      </details>
+    </div>
+    <div id="mbCards" class="mb-cards"></div>
+    <div class="mb-panel"><div class="mb-ph">Profit over time</div><div id="mbChartWrap" class="mb-chartwrap"></div></div>
+    <div id="mbBreak"></div>
+    <div class="edbar mb-bar">
+      <div class="seg" id="mbFilter"><button data-v="open" class="on">Open</button><button data-v="settled">Settled</button><button data-v="all">All</button></div>
+      <button id="mbAddBtn" class="primary">+ Add a bet</button>
+      <span class="mb-io"><button id="mbExport" title="Download a backup file">Back up</button><label class="mb-file" title="Restore from a backup file">Restore<input id="mbImport" type="file" accept=".json,application/json" hidden></label><button id="mbCsv" title="Download a spreadsheet">CSV</button></span>
+    </div>
+    <form id="mbAdd" class="mb-add hidden">
+      <label class="wide">Bet <input name="text" placeholder="Bijan Robinson over 89.5 rush yds"></label>
+      <label>Odds <input name="odds" placeholder="-115"></label>
+      <label>Stake $ <input name="stake" type="number" step="0.01" min="0" value="10"></label>
+      <label>Book <input name="book" list="mbBooks" placeholder="FanDuel"></label>
+      <button type="submit" class="primary">Add</button>
+    </form>
+    <p id="mbAddMsg" class="mono dim mb-msg"></p>
+    <div id="mbList" class="mb-list"></div>
+    <datalist id="mbBooks"><option>FanDuel</option><option>DraftKings</option><option>BetMGM</option><option>Caesars</option><option>ESPN BET</option><option>Fanatics</option><option>bet365</option><option>BetRivers</option><option>Hard Rock</option></datalist>
   </section>
 
   <!-- EDGE BOARD -->

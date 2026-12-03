@@ -40,6 +40,7 @@
     fromHash() || selectGame(defaultGame());
     booted = true;
     initSlip();
+    initBets();
     initEdgeControls();
     fetchEdges();
     const sp = store.get("speed", null);
@@ -202,6 +203,7 @@
       if (t.dataset.tab === "score") loadScorecard();
       if (t.dataset.tab === "edges") loadEdges();
       if (t.dataset.tab === "agree") loadAgree();
+      if (t.dataset.tab === "bets") renderBets();
       if (t.dataset.tab === "live") renderGameDay();
       if (t.dataset.tab === "fantasy") loadFantasy();
       if (t.dataset.tab === "season") loadSeason();
@@ -1212,8 +1214,10 @@
           ${booksDec ? `<div class="sl-row"><span>Legs' prices combined</span><span>${americanFromDecimal(booksDec)}</span></div>` : ""}
           <div class="sl-row"><span>Book's parlay odds</span><input id="slipOddsIn" placeholder="${booksDec ? americanFromDecimal(booksDec) : "+450"}" value="${slipOdds}"></div>
           <div class="sl-row"><span>Stake $</span><input id="slipStakeIn" type="number" min="1" value="${slipStake}"></div>
+          <div class="sl-row"><span>Book</span><input id="slipBookIn" list="mbBooks" placeholder="FanDuel" value="${store.get("lastBook", "")}"></div>
           ${userDec ? `<div class="sl-row"><span>Pays</span><b>$${(slipStake * userDec).toFixed(2)}</b></div>
           <div class="sl-row"><span>Model EV</span><b class="${ev > 0 ? "ev-pos" : "ev-neg"}">${ev > 0 ? "+" : ""}${(ev * 100).toFixed(1)}%</b></div>` : ""}
+          <button id="slipSave" class="primary sl-save">Save to My bets</button>
           <div class="sl-note">Same-game legs are priced together from the simulations; different games are treated as independent. Books often price same-game parlays differently, so enter your book's actual odds.</div>
         </div>`;
     }, 20);
@@ -1233,7 +1237,19 @@
     $("slipClose").onclick = closeSlip;
     $("slipClear").onclick = () => { slip = []; slipOdds = ""; saveSlip(); renderSlip(); };
     $("slipCopy").onclick = () => { if (!slip.length) return; navigator.clipboard && navigator.clipboard.writeText(slipText()); alertSlip("Copied to clipboard"); };
-    $("slipBody").addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (b) { slip.splice(+b.dataset.rm, 1); saveSlip(); renderSlip(); } });
+    $("slipBody").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-rm]"); if (b) { slip.splice(+b.dataset.rm, 1); saveSlip(); renderSlip(); }
+    });
+    // pointerdown, not click: typing odds then tapping Save fires the odds box's change (which
+    // re-renders the slip) before a click could land
+    $("slipBody").addEventListener("pointerdown", (e) => {
+      if (!e.target.closest("#slipSave")) return;
+      e.preventDefault();
+      const o = $("slipOddsIn"), st = $("slipStakeIn");
+      if (o) slipOdds = o.value.trim();
+      if (st) slipStake = Math.max(1, +st.value || slipStake);
+      saveSlipAsBet();
+    });
     $("slipBody").addEventListener("change", (e) => {
       if (e.target.id === "slipOddsIn") { slipOdds = e.target.value; renderSlip(); }
       if (e.target.id === "slipStakeIn") { slipStake = Math.max(1, +e.target.value || 10); renderSlip(); }
@@ -1246,6 +1262,288 @@
     }, true);
     renderSlip();
   }
+  // ---------------- my bets ----------------
+  // Saved in this browser (localStorage "gs.bets"). A bet:
+  // {id, placed, book, stake, odds, model_p, legs:[slip leg + gid/label/res], text (manual bets),
+  //  status: open|won|lost|push|void|review, manual (status set by hand), payout (total return, when set by hand), note}
+  let bets = [], mbFilter = "open";
+  const boxCache2 = {};
+  const fmt$ = (x) => (x < 0 ? "−$" : "$") + Math.abs(x).toFixed(2);
+  const amer = (o) => { const n = +String(o).replace(/[^0-9+-.]/g, ""); return n > 0 ? "+" + n : "" + n; };
+  function loadBets() { bets = store.get("bets", []) || []; }
+  function saveBets() { store.set("bets", bets); }
+  function gameFor(l) {
+    if (l.gid) return model.schedule.find((x) => x.game_id === l.gid) || null;
+    const [a, h] = String(l.game).split("@");
+    return model.schedule.find((x) => x.away === a && x.home === h && x.home_score == null) || null;
+  }
+  function betReturn(b) {     // total money back; null while open
+    if (b.payout != null && (b.status === "won" || b.status === "review" || b.status === "cashout")) return +b.payout;
+    const dec = decimalFromAmerican(b.odds);
+    if (b.status === "won") return dec ? b.stake * dec : null;
+    if (b.status === "lost") return 0;
+    if (b.status === "push" || b.status === "void") return b.stake;
+    return null;
+  }
+  const betProfit = (b) => { const r = betReturn(b); return r == null ? null : r - b.stake; };
+  async function boxFor(gid) {
+    if (!(gid in boxCache2)) boxCache2[gid] = fetch(`data/box/${gid}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    return boxCache2[gid];
+  }
+  function statFromBox(p, k) {
+    if (!p) return null;
+    if (k === "pry") return p.py + p.ry;
+    if (k === "rry") return p.ry + p.recy;
+    if (k === "td") return p.rtd + p.rectd;
+    return p[k] != null ? p[k] : null;
+  }
+  // a leg's result from the final score / box score: win | loss | push | void | null (not decided yet)
+  function legResult(l, g, box) {
+    if (!g || g.home_score == null) return null;
+    const pts = (t) => (t === g.home ? g.home_score : g.away_score), opp = (t) => (t === g.home ? g.away : g.home);
+    const cmp = (v, line, dir) => (v === line ? "push" : (dir === "under" ? v < line : v > line) ? "win" : "loss");
+    switch (l.type) {
+      case "ml": { const m = pts(l.team) - pts(opp(l.team)); return m > 0 ? "win" : m < 0 ? "loss" : "push"; }
+      case "spread": { const m = pts(l.team) - pts(opp(l.team)) + l.line; return m > 0 ? "win" : m < 0 ? "loss" : "push"; }
+      case "total": return cmp(g.home_score + g.away_score, l.line, l.dir);
+      case "teamtotal": return cmp(pts(l.team), l.line, l.dir);
+      case "prop": case "td": {
+        if (!box) return null;                                   // final, but the box score isn't posted yet
+        const p = box.players.find((x) => x.id === l.pid);
+        if (!p) return "void";                                    // didn't play: books void the leg
+        const v = statFromBox(p, l.type === "td" ? "td" : l.stat);
+        if (v == null) return null;
+        return l.type === "td" ? (v >= 1 ? "win" : "loss") : cmp(v, l.line, l.dir);
+      }
+    }
+    return null;
+  }
+  function statusFromLegs(b) {
+    const r = b.legs.map((l) => l.res || null);
+    if (r.includes("loss")) return "lost";
+    if (r.includes(null)) return "open";
+    const live = b.legs.filter((l) => l.res === "win");
+    if (!live.length) return r.every((x) => x === "void") ? "void" : "push";
+    if (live.length === b.legs.length) return "won";
+    // some legs pushed or were voided: the book reprices the parlay with the legs that won
+    if (b.legs.length === 1) return "won";
+    if (live.every((l) => l.price != null)) { b.payout = +(b.stake * live.reduce((d, l) => d * decimalFromAmerican(l.price), 1)).toFixed(2); return "won"; }
+    return "review";
+  }
+  async function gradeBets() {
+    let changed = false;
+    for (const b of bets) {
+      if (b.manual || !b.legs || !b.legs.length || (b.status !== "open" && b.status !== "review")) continue;
+      for (const l of b.legs) {
+        if (l.res) continue;
+        const g = gameFor(l);
+        if (!g || g.home_score == null) continue;
+        const box = l.type === "prop" || l.type === "td" ? await boxFor(g.game_id) : null;
+        const res = legResult(l, g, box);
+        if (res) { l.res = res; l.final = `${g.away} ${g.away_score}, ${g.home} ${g.home_score}`; changed = true; }
+        if (res && box && l.pid) { const p = box.players.find((x) => x.id === l.pid); if (p) l.actual = statFromBox(p, l.type === "td" ? "td" : l.stat); }
+      }
+      const st = statusFromLegs(b);
+      if (st !== b.status) { b.status = st; if (st !== "open") b.settled = new Date().toISOString(); changed = true; }
+    }
+    if (changed) saveBets();
+  }
+  function saveSlipAsBet() {
+    if (!slip.length) return;
+    const P = priceSlip();
+    const priced = slip.every((l) => l.price != null);
+    const booksDec = priced ? slip.reduce((d, l) => d * decimalFromAmerican(l.price), 1) : null;
+    const odds = slipOdds || (booksDec ? americanFromDecimal(booksDec) : "");
+    if (!decimalFromAmerican(odds)) { alertSlip("Enter your book's odds first (e.g. +450)."); const el = $("slipOddsIn"); if (el) el.focus(); return; }
+    const book = ($("slipBookIn") && $("slipBookIn").value.trim()) || store.get("lastBook", "");
+    store.set("lastBook", book);
+    const legs = slip.map((l) => { const g = gameFor(l); return Object.assign({}, l, { gid: g ? g.game_id : null, week: g ? g.week : null, label: legLabel(l), model: +P.legP.get(l).toFixed(3) }); });
+    bets.unshift({ id: Date.now().toString(36), placed: new Date().toISOString(), book, stake: slipStake, odds: amer(odds), model_p: +P.joint.toFixed(4), legs, status: "open" });
+    saveBets();
+    slip = []; slipOdds = ""; saveSlip(); renderSlip(); closeSlip();
+    // show where it went: pulse the My bets tab
+    const tb = document.querySelector('.tab[data-tab="bets"]');
+    if (tb) { tb.classList.remove("saved"); void tb.offsetWidth; tb.classList.add("saved"); tb.dataset.n = "✓ saved"; setTimeout(() => tb.classList.remove("saved"), 2600); }
+    if ($("tab-bets").classList.contains("active")) renderBets();
+  }
+
+  function mbStats(list) {
+    const settled = list.filter((b) => b.status !== "open" && betProfit(b) != null);
+    const w = settled.filter((b) => b.status === "won" || (b.status === "cashout" && betProfit(b) > 0)).length;
+    const lo = settled.filter((b) => b.status === "lost" || (b.status === "cashout" && betProfit(b) <= 0)).length;
+    const p = settled.filter((b) => b.status === "push" || b.status === "void").length;
+    const risked = settled.reduce((a, b) => a + (b.status === "push" || b.status === "void" ? 0 : b.stake), 0);
+    const profit = settled.reduce((a, b) => a + betProfit(b), 0);
+    return { n: settled.length, w, l: lo, p, profit, risked, roi: risked ? profit / risked : null };
+  }
+  function betKind(b) {
+    if (!b.legs || !b.legs.length) return "Added by hand";
+    if (b.legs.length === 1) return b.legs[0].pid ? "Player prop" : "Game line";
+    const games = new Set(b.legs.map((l) => l.gid || l.game));
+    return games.size === 1 ? "Same-game parlay" : "Parlay";
+  }
+  function mbChart(list) {
+    const pts = list.filter((b) => b.status !== "open" && betProfit(b) != null)
+      .map((b) => ({ t: b.settled || b.placed, p: betProfit(b), b })).sort((a, b) => (a.t < b.t ? -1 : 1));
+    if (pts.length < 2) return `<div class="mb-chart-empty dim mono">The profit chart fills in once a couple of bets settle.</div>`;
+    let run = 0; const ys = [0, ...pts.map((x) => (run += x.p))];
+    const W = 640, H = 170, pl = 52, pr = 14, pt = 12, pb = 22;
+    const lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), span = hi - lo || 1;
+    const X = (i) => pl + (i / (ys.length - 1)) * (W - pl - pr), Y = (v) => pt + (1 - (v - lo) / span) * (H - pt - pb);
+    const d = ys.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+    const last = ys[ys.length - 1], colr = last >= 0 ? "var(--good)" : "var(--bad)";
+    const ticks = [lo, 0, hi].filter((v, i, a) => a.indexOf(v) === i);
+    return `<svg class="mb-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Profit over time: ${fmt$(last)} after ${pts.length} settled bets">
+      ${ticks.map((v) => `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" class="${v === 0 ? "mb-zero" : "mb-grid"}"/><text x="${pl - 6}" y="${Y(v) + 4}" text-anchor="end" class="mb-ax">${fmt$(v).replace(".00", "")}</text>`).join("")}
+      <path d="${d}" fill="none" stroke="${colr}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${X(ys.length - 1)}" cy="${Y(last)}" r="4" fill="${colr}" stroke="var(--panel)" stroke-width="2"/>
+      <text x="${pl}" y="${H - 5}" class="mb-ax">first bet</text><text x="${W - pr}" y="${H - 5}" text-anchor="end" class="mb-ax">latest</text>
+      <line class="mb-cross" x1="0" x2="0" y1="${pt}" y2="${H - pb}" visibility="hidden"/>
+      <rect class="mb-hit" x="${pl}" y="0" width="${W - pl - pr}" height="${H}" fill="transparent" data-n="${ys.length}" data-pl="${pl}" data-w="${W - pl - pr}"/>
+    </svg><div class="mb-tip hidden"></div>`;
+  }
+  function mbCard(b) {
+    const ret = betReturn(b), prof = betProfit(b), dec = decimalFromAmerican(b.odds);
+    const icon = { win: "✓", loss: "✗", push: "–", void: "∅" };
+    const legs = b.legs && b.legs.length ? b.legs.map((l) => {
+      const g = gameFor(l);
+      const lab = l.pid ? `<span class="plink" data-pid="${l.pid}" data-stat="${l.type === "td" ? "td" : l.stat}" data-line="${l.line != null ? l.line : ""}">${l.label || legLabel(l)}</span>` : (l.label || legLabel(l));
+      return `<div class="mb-leg ${l.res || "open"}"><span class="mb-ic">${l.res ? icon[l.res] : "•"}</span><span class="mb-ll">${lab}
+        <span class="mb-ls">${l.game.replace("@", " @ ")}${g && g.week ? " · wk " + g.week : ""}${l.actual != null ? ` · had ${l.actual}` : ""}${l.res === "void" ? " · didn't play" : ""}${!l.res && g && g.home_score != null ? " · waiting on stats" : ""}${l.model != null ? ` · model ${Math.round(l.model * 100)}%` : ""}</span></span></div>`;
+    }).join("") : `<div class="mb-leg open"><span class="mb-ic">•</span><span class="mb-ll">${b.text || "Bet"}</span></div>`;
+    const stLabel = { open: "Open", won: "Won", lost: "Lost", push: "Push", void: "Void", review: "Check payout", cashout: "Cashed out" }[b.status];
+    return `<article class="mb-bet st-${b.status}" data-id="${b.id}">
+      <header class="mb-bh"><span class="mb-st">${stLabel}</span><span class="mb-kind">${betKind(b)}${b.legs && b.legs.length > 1 ? ` · ${b.legs.length} legs` : ""}</span>
+        <span class="mb-meta">${new Date(b.placed).toLocaleDateString("en-US", { month: "short", day: "numeric" })}${b.book ? " · " + b.book : ""}</span></header>
+      <div class="mb-legs">${legs}</div>
+      <div class="mb-money"><span>${fmt$(b.stake)} at <b>${b.odds}</b></span>
+        ${b.status === "open" ? `<span>to win <b>${dec ? fmt$(b.stake * (dec - 1)) : "–"}</b></span>` : prof != null ? `<span class="${prof > 0 ? "good" : prof < 0 ? "bad" : ""}"><b>${prof > 0 ? "+" : ""}${fmt$(prof)}</b></span>` : ""}
+        ${b.model_p != null ? `<span class="dim">model ${(b.model_p * 100).toFixed(b.model_p < 0.1 ? 1 : 0)}%${dec ? ` · ${b.model_p * dec - 1 >= 0 ? "+" : ""}${((b.model_p * dec - 1) * 100).toFixed(0)}% EV` : ""}</span>` : ""}
+        <span class="mb-acts"><button data-act="edit">Edit</button></span></div>
+      ${b.status === "review" ? `<div class="mb-review">A leg pushed or was voided, so the book repriced the parlay. Tap <b>Edit</b> and enter what it paid.</div>` : ""}
+      ${b.note ? `<div class="mb-note">${b.note.replace(/</g, "&lt;")}</div>` : ""}
+      <form class="mb-edit hidden">
+        <label>Stake $ <input name="stake" type="number" step="0.01" min="0" value="${b.stake}"></label>
+        <label>Odds <input name="odds" value="${b.odds}"></label>
+        <label>Book <input name="book" value="${b.book || ""}" list="mbBooks"></label>
+        <label>Result <select name="status">${["auto", "won", "lost", "push", "void", "cashout"].map((v) => `<option value="${v}" ${(b.manual ? b.status : "auto") === v ? "selected" : ""}>${v === "auto" ? (b.legs && b.legs.length ? "Grade automatically" : "Open") : v === "cashout" ? "Cashed out" : v[0].toUpperCase() + v.slice(1)}</option>`).join("")}</select></label>
+        <label>Paid back $ <input name="payout" type="number" step="0.01" min="0" value="${b.payout != null ? b.payout : ""}" placeholder="only if different"></label>
+        <label class="wide">Note <input name="note" value="${(b.note || "").replace(/"/g, "&quot;")}"></label>
+        <div class="mb-ebtns"><button type="submit" class="primary">Save</button><button type="button" data-act="cancel">Cancel</button><button type="button" data-act="delete" class="mb-del">Delete bet</button></div>
+      </form>
+    </article>`;
+  }
+  function mbBreakdown(list) {
+    const rows = {};
+    for (const b of list) { const k = betKind(b); (rows[k] = rows[k] || []).push(b); }
+    const byBook = {};
+    for (const b of list) { const k = b.book || "No book"; (byBook[k] = byBook[k] || []).push(b); }
+    const tr = (name, l) => { const s = mbStats(l); return s.n ? `<tr><td>${name}</td><td>${s.w}-${s.l}${s.p ? "-" + s.p : ""}</td><td class="${s.profit > 0 ? "good" : s.profit < 0 ? "bad" : ""}">${s.profit > 0 ? "+" : ""}${fmt$(s.profit)}</td><td>${s.roi == null ? "–" : (s.roi > 0 ? "+" : "") + (s.roi * 100).toFixed(1) + "%"}</td></tr>` : ""; };
+    const body1 = Object.entries(rows).map(([k, l]) => tr(k, l)).join(""), body2 = Object.entries(byBook).map(([k, l]) => tr(k, l)).join("");
+    if (!body1) return "";
+    return `<div class="mb-bd"><table class="mb-t"><thead><tr><th>Bet type</th><th>Record</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${body1}</tbody></table>
+      <table class="mb-t"><thead><tr><th>Book</th><th>Record</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${body2}</tbody></table></div>`;
+  }
+  async function renderBets() {
+    loadBets();
+    await gradeBets();
+    const s = mbStats(bets), open = bets.filter((b) => b.status === "open" || b.status === "review");
+    const atRisk = open.reduce((a, b) => a + b.stake, 0);
+    const withP = bets.filter((b) => b.status !== "open" && b.status !== "review" && b.model_p != null && b.status !== "push" && b.status !== "void");
+    const exp = withP.reduce((a, b) => a + b.model_p, 0), got = withP.filter((b) => b.status === "won").length;
+    $("mbCards").innerHTML = `
+      <div class="card"><div class="k">Record</div><div class="v">${s.w}-${s.l}${s.p ? "-" + s.p : ""}</div></div>
+      <div class="card"><div class="k">Profit</div><div class="v ${s.profit > 0 ? "good" : s.profit < 0 ? "bad" : ""}">${s.profit > 0 ? "+" : ""}${fmt$(s.profit)}</div></div>
+      <div class="card"><div class="k">ROI</div><div class="v">${s.roi == null ? "–" : (s.roi > 0 ? "+" : "") + (s.roi * 100).toFixed(1) + "%"}</div></div>
+      <div class="card"><div class="k">Open</div><div class="v">${open.length}<span class="mb-sub"> · ${fmt$(atRisk)} out</span></div></div>
+      <div class="card"><div class="k">Model expected</div><div class="v">${withP.length ? `${exp.toFixed(1)}<span class="mb-sub"> wins · you hit ${got}</span>` : "–"}</div></div>`;
+    $("mbChartWrap").innerHTML = mbChart(bets);
+    $("mbBreak").innerHTML = mbBreakdown(bets);
+    const shown = bets.filter((b) => (mbFilter === "open" ? b.status === "open" || b.status === "review" : mbFilter === "settled" ? b.status !== "open" && b.status !== "review" : true));
+    $("mbFilter").querySelectorAll("button").forEach((x) => (x.textContent = x.dataset.base + (x.dataset.v === "open" ? ` (${open.length})` : x.dataset.v === "settled" ? ` (${bets.length - open.length})` : ` (${bets.length})`)));
+    $("mbList").innerHTML = shown.length ? shown.map(mbCard).join("")
+      : `<div class="mb-empty">${bets.length ? "Nothing here." : `No bets yet. Build a bet in the <b>bet slip</b> (the 🧾 button) and tap <b>Save to My bets</b>, or add one by hand with <b>+ Add a bet</b>.`}</div>`;
+  }
+  function initBets() {
+    loadBets();
+    $("mbFilter").querySelectorAll("button").forEach((b) => {
+      b.dataset.base = b.textContent;
+      b.onclick = () => { mbFilter = b.dataset.v; $("mbFilter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); renderBets(); };
+    });
+    $("mbAddBtn").onclick = () => { $("mbAdd").classList.toggle("hidden"); const f = $("mbAdd"); f.book.value = f.book.value || store.get("lastBook", ""); };
+    $("mbAdd").onsubmit = (e) => {
+      e.preventDefault(); const f = e.target;
+      if (!f.text.value.trim() || !decimalFromAmerican(f.odds.value) || !(+f.stake.value > 0)) { $("mbAddMsg").textContent = "Fill in the bet, odds (like -110 or +250) and stake."; return; }
+      store.set("lastBook", f.book.value.trim());
+      bets = store.get("bets", []) || [];
+      bets.unshift({ id: Date.now().toString(36), placed: new Date().toISOString(), book: f.book.value.trim(), stake: +f.stake.value, odds: amer(f.odds.value), text: f.text.value.trim(), legs: [], status: "open", manual: false });
+      saveBets(); f.reset(); f.classList.add("hidden"); $("mbAddMsg").textContent = ""; renderBets();
+    };
+    $("mbList").addEventListener("click", (e) => {
+      const card = e.target.closest(".mb-bet"); if (!card) return;
+      const b = bets.find((x) => x.id === card.dataset.id), form = card.querySelector(".mb-edit");
+      const act = e.target.closest("[data-act]") && e.target.closest("[data-act]").dataset.act;
+      if (act === "edit") form.classList.toggle("hidden");
+      if (act === "cancel") form.classList.add("hidden");
+      if (act === "delete" && confirmDelete(card)) { bets = bets.filter((x) => x !== b); saveBets(); renderBets(); }
+    });
+    $("mbList").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const card = e.target.closest(".mb-bet"), b = bets.find((x) => x.id === card.dataset.id), f = e.target;
+      b.stake = +f.stake.value || b.stake;
+      if (decimalFromAmerican(f.odds.value)) b.odds = amer(f.odds.value);
+      b.book = f.book.value.trim(); b.note = f.note.value.trim() || undefined;
+      b.payout = f.payout.value === "" ? undefined : +f.payout.value;
+      if (f.status.value === "auto") { b.manual = false; b.status = "open"; if (b.legs) b.legs.forEach((l) => delete l.res); delete b.settled; }
+      else { b.manual = true; b.status = f.status.value; b.settled = b.settled || new Date().toISOString(); }
+      saveBets(); renderBets();
+    });
+    // chart hover: cumulative profit after each settled bet
+    $("mbChartWrap").addEventListener("mousemove", (e) => {
+      const hit = e.target.closest(".mb-hit"); const tip = $("mbChartWrap").querySelector(".mb-tip"), cross = $("mbChartWrap").querySelector(".mb-cross");
+      if (!hit || !tip) return;
+      const svg = hit.ownerSVGElement, r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal, x = ((e.clientX - r.left) / r.width) * vb.width;
+      const n = +hit.dataset.n, pl = +hit.dataset.pl, w = +hit.dataset.w, i = Math.max(0, Math.min(n - 1, Math.round(((x - pl) / w) * (n - 1))));
+      const pts = bets.filter((b) => b.status !== "open" && betProfit(b) != null).sort((a, b) => ((a.settled || a.placed) < (b.settled || b.placed) ? -1 : 1));
+      let run = 0; for (let k = 0; k < i; k++) run += betProfit(pts[k]);
+      const cx = pl + (i / (n - 1)) * w; cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+      const b = pts[i - 1];
+      tip.innerHTML = i ? `<b>${run >= 0 ? "+" : ""}${fmt$(run)}</b> after ${i} bet${i === 1 ? "" : "s"}<br><span class="dim">${betKind(b)} · ${betProfit(b) >= 0 ? "+" : ""}${fmt$(betProfit(b))}</span>` : "Start";
+      tip.classList.remove("hidden"); tip.style.left = Math.min(r.width - 170, Math.max(0, ((cx / vb.width) * r.width) - 80)) + "px";
+    });
+    $("mbChartWrap").addEventListener("mouseleave", () => { const t = $("mbChartWrap").querySelector(".mb-tip"), c = $("mbChartWrap").querySelector(".mb-cross"); if (t) t.classList.add("hidden"); if (c) c.setAttribute("visibility", "hidden"); });
+    // backup: download / restore a JSON file, or export a spreadsheet
+    $("mbExport").onclick = () => download(`my-bets-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(bets, null, 1), "application/json");
+    $("mbCsv").onclick = () => {
+      const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+      const rows = [["placed", "book", "type", "bet", "odds", "stake", "status", "profit", "model_chance"]].concat(bets.map((b) => [b.placed.slice(0, 10), b.book, betKind(b),
+        b.legs && b.legs.length ? b.legs.map((l) => `${l.game}: ${l.label || legLabel(l)}`).join(" | ") : b.text, b.odds, b.stake, b.status, betProfit(b) == null ? "" : betProfit(b).toFixed(2), b.model_p == null ? "" : b.model_p]));
+      download(`my-bets-${new Date().toISOString().slice(0, 10)}.csv`, rows.map((r) => r.map(q).join(",")).join("\n"), "text/csv");
+    };
+    $("mbImport").onchange = async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      try {
+        const incoming = JSON.parse(await file.text());
+        if (!Array.isArray(incoming)) throw 0;
+        const have = new Set(bets.map((b) => b.id)); let added = 0;
+        for (const b of incoming) if (b && b.id && !have.has(b.id)) { bets.push(b); added++; }
+        bets.sort((a, b) => (a.placed < b.placed ? 1 : -1)); saveBets(); renderBets();
+        $("mbAddMsg").textContent = `Restored ${added} bet${added === 1 ? "" : "s"}.`;
+      } catch (err) { $("mbAddMsg").textContent = "That file isn't a My bets backup."; }
+      e.target.value = "";
+    };
+  }
+  function confirmDelete(card) {
+    const btn = card.querySelector('[data-act="delete"]');
+    if (btn.dataset.armed) return true;
+    btn.dataset.armed = "1"; btn.textContent = "Tap again to delete"; setTimeout(() => { btn.textContent = "Delete bet"; delete btn.dataset.armed; }, 3000);
+    return false;
+  }
+  function download(name, text, type) {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
   const legBtn = (leg, label = "+", title = "Add to bet slip") => `<button class="addslip" data-leg="${encodeURIComponent(JSON.stringify(leg))}" title="${title}">${label}</button>`;
   function legFromBet(b) {
     const base = { game: b.game, price: b.price, book: b.book };
