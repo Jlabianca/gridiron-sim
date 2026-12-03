@@ -1217,15 +1217,44 @@
           <div class="sl-row"><span>Book</span><input id="slipBookIn" list="mbBooks" placeholder="FanDuel" value="${store.get("lastBook", "")}"></div>
           ${userDec ? `<div class="sl-row"><span>Pays</span><b>$${(slipStake * userDec).toFixed(2)}</b></div>
           <div class="sl-row"><span>Model EV</span><b class="${ev > 0 ? "ev-pos" : "ev-neg"}">${ev > 0 ? "+" : ""}${(ev * 100).toFixed(1)}%</b></div>` : ""}
-          <button id="slipSave" class="primary sl-save">Save to My bets</button>
+          <div class="sl-btns"><button id="slipSave" class="primary">Save to My bets</button><button id="slipCopy2" title="Copy the slip, one leg per line">Copy slip</button></div>
           <div class="sl-note">Same-game legs are priced together from the simulations; different games are treated as independent. Books often price same-game parlays differently, so enter your book's actual odds.</div>
         </div>`;
     }, 20);
   }
+  // shareable text, one leg per line:
+  //   4-leg parlay · +450
+  //   Patrick Mahomes over 249.5 pass yds
+  //   KC -2.5
+  //   Over 47.5 total (KC @ LA)
+  //   $10 to win $45.00
+  function shareText(legs, odds, stake) {
+    const lines = legs.map((l) => {
+      const lab = l.label || legLabel(l);
+      const tag = l.type === "total" || (l.pid && new Set(legs.map((x) => x.game)).size > 1) ? ` (${l.game.replace("@", " @ ")})` : "";
+      return lab + tag;
+    });
+    const dec = decimalFromAmerican(odds);
+    const head = legs.length > 1 ? `${legs.length}-leg ${new Set(legs.map((x) => x.game)).size === 1 ? "same-game parlay" : "parlay"}${dec ? " · " + amer(odds) : ""}` : (dec ? amer(odds) : "");
+    const foot = dec && stake ? `$${(+stake).toFixed(2).replace(".00", "")} to win $${(stake * (dec - 1)).toFixed(2)}` : "";
+    return [head, ...lines, foot].filter(Boolean).join("\n");
+  }
   function slipText() {
-    const P = priceSlip();
-    return slip.map((l) => `${l.game.replace("@", " @ ")}: ${legLabel(l)}${l.price != null ? ` (${l.price > 0 ? "+" + l.price : l.price})` : ""} — model ${Math.round(P.legP.get(l) * 100)}%`).join("\n") +
-      `\nAll hit: ${(P.joint * 100).toFixed(1)}% · fair ${P.joint > 0 ? americanFromDecimal(1 / P.joint) : "–"} (Gridiron Sim)`;
+    const priced = slip.every((l) => l.price != null);
+    const booksDec = priced ? slip.reduce((d, l) => d * decimalFromAmerican(l.price), 1) : null;
+    const o = $("slipOddsIn") ? $("slipOddsIn").value.trim() : slipOdds;
+    const odds = o || slipOdds || (booksDec ? americanFromDecimal(booksDec) : "");
+    return shareText(slip, odds, slipStake);
+  }
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) {
+      const t = document.createElement("textarea"); t.value = text; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+      document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (e2) {} t.remove(); return ok;
+    }
+  }
+  function copySlip() {
+    if (!slip.length) return;
+    copyText(slipText()).then((ok) => alertSlip(ok ? "Slip copied: paste it anywhere" : "Couldn't copy on this browser"));
   }
   function initSlip() {
     slip = store.get("slip", []) || [];
@@ -1236,13 +1265,14 @@
     $("slipFab").onclick = () => (slipOpen ? closeSlip() : openSlip());
     $("slipClose").onclick = closeSlip;
     $("slipClear").onclick = () => { slip = []; slipOdds = ""; saveSlip(); renderSlip(); };
-    $("slipCopy").onclick = () => { if (!slip.length) return; navigator.clipboard && navigator.clipboard.writeText(slipText()); alertSlip("Copied to clipboard"); };
+    $("slipCopy").onclick = copySlip;
     $("slipBody").addEventListener("click", (e) => {
       const b = e.target.closest("[data-rm]"); if (b) { slip.splice(+b.dataset.rm, 1); saveSlip(); renderSlip(); }
     });
     // pointerdown, not click: typing odds then tapping Save fires the odds box's change (which
     // re-renders the slip) before a click could land
     $("slipBody").addEventListener("pointerdown", (e) => {
+      if (e.target.closest("#slipCopy2")) { e.preventDefault(); const o = $("slipOddsIn"); if (o) slipOdds = o.value.trim(); copySlip(); return; }
       if (!e.target.closest("#slipSave")) return;
       e.preventDefault();
       const o = $("slipOddsIn"), st = $("slipStakeIn");
@@ -1512,7 +1542,7 @@
       <div class="mb-money"><span>${fmt$(b.stake)} at <b>${b.odds}</b></span>
         ${b.status === "open" ? `<span>to win <b>${dec ? fmt$(b.stake * (dec - 1)) : "–"}</b></span>` : prof != null ? `<span class="${prof > 0 ? "good" : prof < 0 ? "bad" : ""}"><b>${prof > 0 ? "+" : ""}${fmt$(prof)}</b></span>` : ""}
         ${b.model_p != null ? `<span class="dim">model ${(b.model_p * 100).toFixed(b.model_p < 0.1 ? 1 : 0)}%${dec ? ` · ${b.model_p * dec - 1 >= 0 ? "+" : ""}${((b.model_p * dec - 1) * 100).toFixed(0)}% EV` : ""}</span>` : ""}
-        <span class="mb-acts"><button data-act="edit">Edit</button></span></div>
+        <span class="mb-acts"><button data-act="copy">Copy</button><button data-act="edit">Edit</button></span></div>
       ${b.status === "review" ? `<div class="mb-review">A leg pushed or was voided, so the book repriced the parlay. Tap <b>Edit</b> and enter what it paid.</div>` : ""}
       ${b.note ? `<div class="mb-note">${b.note.replace(/</g, "&lt;")}</div>` : ""}
       <form class="mb-edit hidden">
@@ -1586,6 +1616,11 @@
       const card = e.target.closest(".mb-bet"); if (!card) return;
       const b = bets.find((x) => x.id === card.dataset.id), form = card.querySelector(".mb-edit");
       const act = e.target.closest("[data-act]") && e.target.closest("[data-act]").dataset.act;
+      if (act === "copy") {
+        const t = b.legs && b.legs.length ? shareText(b.legs, b.odds, b.stake) : [b.text, `${b.odds}`, `$${b.stake} to win $${(b.stake * ((decimalFromAmerican(b.odds) || 1) - 1)).toFixed(2)}`].join("\n");
+        const btn = e.target.closest("[data-act]");
+        copyText(t).then((ok) => { btn.textContent = ok ? "Copied ✓" : "Can't copy"; setTimeout(() => (btn.textContent = "Copy"), 1800); });
+      }
       if (act === "edit") form.classList.toggle("hidden");
       if (act === "cancel") form.classList.add("hidden");
       if (act === "delete" && confirmDelete(card)) { bets = bets.filter((x) => x !== b); saveBets(); renderBets(); }
