@@ -1271,7 +1271,100 @@
   const fmt$ = (x) => (x < 0 ? "−$" : "$") + Math.abs(x).toFixed(2);
   const amer = (o) => { const n = +String(o).replace(/[^0-9+-.]/g, ""); return n > 0 ? "+" + n : "" + n; };
   function loadBets() { bets = store.get("bets", []) || []; }
-  function saveBets() { store.set("bets", bets); }
+  // every save stamps changed bets with "updated" and remembers deletions, so two devices can merge
+  const betSig = (b) => JSON.stringify(Object.assign({}, b, { updated: undefined }));
+  function saveBets(fromSync) {
+    const snap = store.get("betsSnap", {}), now = new Date().toISOString(), del = store.get("betsDeleted", {});
+    const next = {};
+    for (const b of bets) {
+      const sig = betSig(b);
+      if (!fromSync && snap[b.id] !== sig) b.updated = now;
+      next[b.id] = betSig(b);
+    }
+    if (!fromSync) for (const id in snap) if (!next[id]) del[id] = now;
+    store.set("bets", bets); store.set("betsSnap", next); store.set("betsDeleted", del);
+    if (!fromSync) syncSoon();
+  }
+
+  // ---- sync across devices: a private GitHub gist ----
+  const SYNC_FILE = "gridiron-sim-bets.json";
+  let syncTimer = null, syncing = false;
+  const syncCfg = () => store.get("sync", null);
+  async function gh(path, opts = {}) {
+    const c = syncCfg();
+    const r = await fetch("https://api.github.com" + path, Object.assign({}, opts, {
+      headers: Object.assign({ Authorization: "Bearer " + (opts.token || c.token), Accept: "application/vnd.github+json" }, opts.body ? { "Content-Type": "application/json" } : {}) }));
+    if (!r.ok) { const e = new Error("GitHub said " + r.status); e.status = r.status; throw e; }
+    return r.status === 204 ? null : r.json();
+  }
+  function mergeBets(a, b) {      // a, b: {bets, deleted}
+    const deleted = Object.assign({}, a.deleted);
+    for (const id in b.deleted || {}) if (!deleted[id] || b.deleted[id] > deleted[id]) deleted[id] = b.deleted[id];
+    const by = {};
+    for (const x of [...(a.bets || []), ...(b.bets || [])]) { const cur = by[x.id]; if (!cur || (x.updated || "") > (cur.updated || "")) by[x.id] = x; }
+    const out = Object.values(by).filter((x) => !(deleted[x.id] && deleted[x.id] >= (x.updated || "")));
+    out.sort((x, y) => (x.placed < y.placed ? 1 : -1));
+    return { bets: out, deleted };
+  }
+  function syncStatus(msg, bad) { const el = $("mbSyncStatus"); if (el) { el.textContent = msg; el.classList.toggle("bad", !!bad); } }
+  function syncSoon() { if (!syncCfg()) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 1500); }
+  async function syncNow(quiet) {
+    const c = syncCfg(); if (!c || syncing) return;
+    syncing = true; if (!quiet) syncStatus("Syncing…");
+    try {
+      const g = await gh(`/gists/${c.gist}`);
+      const f = g.files && g.files[SYNC_FILE];
+      let remote = { bets: [], deleted: {} };
+      if (f) remote = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content || "{}");
+      const local = { bets, deleted: store.get("betsDeleted", {}) };
+      const merged = mergeBets(remote, local);
+      const text = JSON.stringify(merged);
+      if (text !== JSON.stringify({ bets: remote.bets || [], deleted: remote.deleted || {} }))
+        await gh(`/gists/${c.gist}`, { method: "PATCH", body: JSON.stringify({ files: { [SYNC_FILE]: { content: text } } }) });
+      const changed = JSON.stringify(merged.bets) !== JSON.stringify(bets);
+      bets = merged.bets; store.set("betsDeleted", merged.deleted); saveBets(true);
+      c.last = new Date().toISOString(); store.set("sync", c);
+      syncStatus(`Synced ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`);
+      if (changed && $("tab-bets").classList.contains("active")) renderBets(true);
+    } catch (e) {
+      syncStatus(e.status === 401 ? "Your GitHub token stopped working (expired or deleted). Disconnect and connect with a new one." : e.status === 404 ? "Couldn't find the sync file on GitHub. Disconnect and connect again." : "Couldn't reach GitHub. Will try again.", true);
+    }
+    syncing = false;
+  }
+  async function connectSync(token) {
+    syncStatus("Connecting…");
+    try {
+      const me = await gh("/user", { token });
+      // reuse this account's sync file if another device already made one
+      let gist = null;
+      for (let page = 1; page <= 5 && !gist; page++) {
+        const list = await gh(`/gists?per_page=100&page=${page}`, { token });
+        gist = list.find((x) => x.files && x.files[SYNC_FILE]);
+        if (list.length < 100) break;
+      }
+      if (!gist) gist = await gh("/gists", { token, method: "POST", body: JSON.stringify({ description: "Gridiron Sim: My bets (synced between your devices)", public: false,
+        files: { [SYNC_FILE]: { content: JSON.stringify({ bets: [], deleted: {} }) } } }) });
+      store.set("sync", { token, gist: gist.id, user: me.login });
+      renderSyncBox(); await syncNow();
+    } catch (e) {
+      syncStatus(e.status === 401 ? "GitHub didn't accept that token. Check you copied all of it." : e.status === 403 || e.status === 404 ? "That token can't use gists. Make a new one with the \"gist\" box ticked." : "Couldn't reach GitHub. Try again.", true);
+    }
+  }
+  function renderSyncBox() {
+    const c = syncCfg(), box = $("mbSync"); if (!box) return;
+    box.innerHTML = c ? `<span class="mb-sy-on">● Syncing as <b>${c.user}</b></span><span id="mbSyncStatus" class="mb-sy-st">${c.last ? "Last synced " + new Date(c.last).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : ""}</span>
+        <span class="mb-sy-btns"><button data-sy="now">Sync now</button><button data-sy="off">Disconnect</button></span>`
+      : `<details class="mb-sy-setup"><summary>Sync across devices <span class="dim">(off)</span></summary>
+        <ol>
+          <li>Open <a href="https://github.com/settings/tokens/new?scopes=gist&description=Gridiron%20Sim%20bets" target="_blank" rel="noopener">this GitHub page</a> (sign in if asked). The name is filled in and only the <b>gist</b> box is ticked.</li>
+          <li>Set <b>Expiration</b> to <b>No expiration</b> (or a date you'll remember), scroll down and tap <b>Generate token</b>.</li>
+          <li>Copy the token (starts with <code>ghp_</code>) and paste it here. Do the same paste on your other devices; you can reuse the same token.</li>
+        </ol>
+        <div class="mb-sy-row"><input id="mbSyncTok" type="password" placeholder="ghp_…" autocomplete="off"><button id="mbSyncGo" class="primary">Connect</button></div>
+        <p class="dim">Your bets go to a private gist (a file only you can see) on your GitHub account. The token can only read and write gists, and it's stored on this device only.</p>
+        <p id="mbSyncStatus" class="mb-sy-st"></p></details>`;
+  }
+
   function gameFor(l) {
     if (l.gid) return model.schedule.find((x) => x.game_id === l.gid) || null;
     const [a, h] = String(l.game).split("@");
@@ -1444,9 +1537,10 @@
     return `<div class="mb-bd"><table class="mb-t"><thead><tr><th>Bet type</th><th>Record</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${body1}</tbody></table>
       <table class="mb-t"><thead><tr><th>Book</th><th>Record</th><th>Profit</th><th>ROI</th></tr></thead><tbody>${body2}</tbody></table></div>`;
   }
-  async function renderBets() {
+  async function renderBets(fromSync) {
     loadBets();
     await gradeBets();
+    if (!fromSync) syncNow(true);
     const s = mbStats(bets), open = bets.filter((b) => b.status === "open" || b.status === "review");
     const atRisk = open.reduce((a, b) => a + b.stake, 0);
     const withP = bets.filter((b) => b.status !== "open" && b.status !== "review" && b.model_p != null && b.status !== "push" && b.status !== "void");
@@ -1466,6 +1560,15 @@
   }
   function initBets() {
     loadBets();
+    renderSyncBox();
+    $("mbSync").addEventListener("click", (e) => {
+      if (e.target.id === "mbSyncGo") { const t = $("mbSyncTok").value.trim(); if (t) connectSync(t); }
+      const a = e.target.dataset.sy;
+      if (a === "now") syncNow();
+      if (a === "off") { store.set("sync", null); renderSyncBox(); }
+    });
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && syncCfg()) syncNow(true); });
+    if (syncCfg()) syncNow(true);
     $("mbFilter").querySelectorAll("button").forEach((b) => {
       b.dataset.base = b.textContent;
       b.onclick = () => { mbFilter = b.dataset.v; $("mbFilter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); renderBets(); };

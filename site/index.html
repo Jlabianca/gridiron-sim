@@ -222,7 +222,7 @@
       <details class="edhelp"><summary>How it works</summary>
         <p><b>Saving a bet:</b> build it in the bet slip (🧾), enter your book's odds, stake and book, then tap <b>Save to My bets</b>. Or add any bet by hand with <b>+ Add a bet</b>.</p>
         <p><b>Grading:</b> game lines settle as soon as the final score is in; player props settle when the box score posts (usually a few hours after the game). A player who doesn't play voids his leg, like at the books. If a parlay leg pushes or is voided, the parlay is repriced; when the leg prices aren't known you'll be asked to enter what it paid. Bets you add by hand you settle yourself with <b>Edit</b>.</p>
-        <p><b>Your bets live in this browser on this device.</b> They don't sync between your phone and computer. Use <b>Back up</b> now and then, and <b>Restore</b> to bring them to another device. On iPhone, add the site to your home screen (Share → Add to Home Screen): Safari can clear saved data for sites you haven't opened in a while, but not for home-screen apps.</p>
+        <p><b>Phone and computer:</b> turn on <b>Sync across devices</b> (below the buttons) on each device and your bets follow you, saved to a private file on your GitHub account. Without sync, bets live only in the browser they were saved in; <b>Back up</b> and <b>Restore</b> move them by hand. On iPhone, add the site to your home screen (Share → Add to Home Screen) so Safari doesn't clear its saved data.</p>
         <p><b>Model expected</b> adds up the model's chance for each settled bet, so you can see whether you're beating what the model thought.</p>
       </details>
     </div>
@@ -241,6 +241,7 @@
       <label>Book <input name="book" list="mbBooks" placeholder="FanDuel"></label>
       <button type="submit" class="primary">Add</button>
     </form>
+    <div id="mbSync" class="mb-sync"></div>
     <p id="mbAddMsg" class="mono dim mb-msg"></p>
     <div id="mbList" class="mb-list"></div>
     <datalist id="mbBooks"><option>FanDuel</option><option>DraftKings</option><option>BetMGM</option><option>Caesars</option><option>ESPN BET</option><option>Fanatics</option><option>bet365</option><option>BetRivers</option><option>Hard Rock</option></datalist>
