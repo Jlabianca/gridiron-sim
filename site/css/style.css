@@ -627,3 +627,9 @@ table.fv-ts td.hi { color: var(--good); font-weight: 700; }
 .mb-sy-setup code { font: 12px var(--mono); background: var(--panel2); padding: 1px 4px; border-radius: 4px; }
 .mb-sy-row { display: flex; gap: 8px; } .mb-sy-row input { flex: 1; max-width: 360px; }
 .mb-sy-setup p { margin: 8px 0 0; font-size: 12px; }
+
+/* AI Council hand-off button */
+.council-btn { border-color: #b48b35 !important; color: #f0d48a !important; }
+.council-btn:hover { background: rgba(214, 178, 94, 0.12) !important; }
+.sl-btns { flex-wrap: wrap; }
+.sl-btns #slipCouncil { flex: 1 0 100%; }

@@ -319,7 +319,7 @@
         <details class="tg-why"><summary>Why? ▸</summary><ul>${g.reasons.map((r) => `<li><span>${r.icon}</span><span>${r.text}</span></li>`).join("")}</ul></details>
         ${g.watch.length ? `<div class="tg-watch"><span class="dim">Players to watch:</span>${g.watch.map((w) => `<span class="chip"><span class="plink" data-pid="${w.id}" data-stat="fp">${w.name}</span> <span class="dim">${w.ppr.toFixed(1)} pts</span></span>`).join("")}</div>` : ""}
         ${g.best_bet ? `<div class="tg-watch"><span class="dim">Best bet:</span> <span>${g.best_bet.pid ? `<span class="plink" data-pid="${g.best_bet.pid}" data-stat="${g.best_bet.stat}" data-line="${g.best_bet.line}">${g.best_bet.text}</span>` : g.best_bet.text} <b>${g.best_bet.price > 0 ? "+" + g.best_bet.price : g.best_bet.price}</b></span> ${conf(g.best_bet.conf)} ${legBtn(legFromBet(g.best_bet), "+ slip")}</div>` : ""}
-        <div class="tg-foot"><button data-go="watch" data-a="${A}" data-h="${H}">▶ Watch a sim</button><button data-go="proj" data-a="${A}" data-h="${H}">Props</button><button data-go="live" data-a="${A}" data-h="${H}">Game day</button></div>
+        <div class="tg-foot"><button data-go="watch" data-a="${A}" data-h="${H}">▶ Watch a sim</button><button data-go="proj" data-a="${A}" data-h="${H}">Props</button><button data-go="live" data-a="${A}" data-h="${H}">Game day</button><button class="council-btn" data-council="${g.game}" title="Ask several AIs about this game, with the model's numbers attached">🏛 Ask the Council</button></div>
       </div>`;
     }).join("")}</div>`).join("");
   }
@@ -327,6 +327,42 @@
     const b = e.target.closest("#tdGames [data-go]"); if (!b) return;
     selectGame({ away: b.dataset.a, home: b.dataset.h });
     document.querySelector(`.tab[data-tab="${b.dataset.go}"]`).click();
+  });
+
+  // ---------------- AI Council hand-off ----------------
+  // Opens Joe's AI Council (jlabianca.github.io/ai-council) with this model's numbers attached.
+  // The data rides in the URL hash, so nothing is sent anywhere until a search is run there.
+  const COUNCIL_URL = "https://jlabianca.github.io/ai-council/";
+  const plain = (h) => { const d = document.createElement("div"); d.innerHTML = String(h || ""); return d.textContent.replace(/\s+/g, " ").trim(); };
+  const oddsTxt = (o) => (o == null || o === "" ? "" : +o > 0 ? "+" + +o : "" + o);
+  const pctTxt = (p) => Math.round(p * 100) + "%";
+  const MODEL_NOTE = "About this model: confidence labels measure disagreement with the sportsbook, not certainty. In backtests it picked winners about 63% of the time vs. the closing market's 68%, and it does not beat the closing line, so treat gaps vs. the market as reasons to check news, not as bets on their own.";
+  function askCouncil(question, context) {
+    const payload = { question, context: String(context).slice(0, 7500), source: "Gridiron Sim", ts: Date.now() };
+    window.open(COUNCIL_URL + "#handoff=" + encodeURIComponent(JSON.stringify(payload)), "_blank", "noopener");
+  }
+  function gameContext(g) {
+    const L = [], A = g.away, H = g.home;
+    L.push(`${A} @ ${H}, ${dayName(g.date)} ${kick(g.time)}${g.neutral ? " (neutral site)" : g.stadium ? " at " + g.stadium : ""}.`);
+    L.push(`Win chance: ${A} ${pctTxt(1 - g.p_home)}, ${H} ${pctTxt(g.p_home)}. Projected score: ${A} ${g.pts_away.toFixed(1)}, ${H} ${g.pts_home.toFixed(1)} (total ${g.total.toFixed(1)}).`);
+    if (g.winner) L.push(`Winner pick: ${g.winner.team} ${pctTxt(g.winner.p)}${g.winner.label ? ` (${g.winner.label})` : ""}.`);
+    const sp = g.spread, tp = g.total_pick;
+    if (sp) L.push(`Spread pick: ${sp.team} ${sp.line > 0 ? "+" : ""}${sp.line}, ${pctTxt(sp.p)} to cover${sp.price != null ? `, ${oddsTxt(sp.price)}${sp.book ? " at " + sp.book : ""}` : ""}${sp.label ? ` (${sp.label})` : ""}.`);
+    if (tp) L.push(`Total pick: ${tp.side === "over" ? "Over" : "Under"} ${tp.line}, ${pctTxt(tp.p)}${tp.price != null ? `, ${oddsTxt(tp.price)}${tp.book ? " at " + tp.book : ""}` : ""}${tp.label ? ` (${tp.label})` : ""}.`);
+    const w = g.weather;
+    if (w) L.push(w.source === "indoor" ? "Weather: indoors." : `Weather forecast: ${w.temp != null ? w.temp + "°F" : "?"}${w.wind != null ? ", wind " + w.wind + " mph" : ""}.`);
+    if (g.preview) L.push("Model preview: " + plain(g.preview));
+    if (g.reasons && g.reasons.length) L.push("Reasons the model gives:\n" + g.reasons.map((r) => "- " + plain(r.text)).join("\n"));
+    if (g.watch && g.watch.length) L.push("Players to watch (projected PPR points): " + g.watch.map((x) => `${x.name} ${x.ppr.toFixed(1)}`).join(", ") + ".");
+    const b = g.best_bet;
+    if (b) L.push(`Model's best bet: ${plain(b.text)} ${oddsTxt(b.price)}${b.book ? " at " + b.book : ""}${b.conf ? ` (${b.conf})` : ""}${b.p != null && b.p_implied != null ? `; model ${pctTxt(b.p)} vs. the book's ${pctTxt(b.p_implied)}` : ""}.`);
+    L.push(MODEL_NOTE);
+    return L.join("\n");
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-council]"); if (!b || !today) return;
+    const g = today.games.find((x) => x.game === b.dataset.council); if (!g) return;
+    askCouncil(`Should I bet ${g.away} @ ${g.home}? Give your pick for the winner, the spread and the total, and the single best bet in this game. Compare your view with my simulator's numbers.`, gameContext(g));
   });
 
   // ---------------- season ----------------
@@ -1217,7 +1253,7 @@
           <div class="sl-row"><span>Book</span><input id="slipBookIn" list="mbBooks" placeholder="FanDuel" value="${store.get("lastBook", "")}"></div>
           ${userDec ? `<div class="sl-row"><span>Pays</span><b>$${(slipStake * userDec).toFixed(2)}</b></div>
           <div class="sl-row"><span>Model EV</span><b class="${ev > 0 ? "ev-pos" : "ev-neg"}">${ev > 0 ? "+" : ""}${(ev * 100).toFixed(1)}%</b></div>` : ""}
-          <div class="sl-btns"><button id="slipSave" class="primary">Save to My bets</button><button id="slipCopy2" title="Copy the slip, one leg per line">Copy slip</button></div>
+          <div class="sl-btns"><button id="slipSave" class="primary">Save to My bets</button><button id="slipCopy2" title="Copy the slip, one leg per line">Copy slip</button><button id="slipCouncil" class="council-btn" title="Ask several AIs about this slip, with the model's prices attached">🏛 Ask the Council</button></div>
           <div class="sl-note">Same-game legs are priced together from the simulations; different games are treated as independent. Books often price same-game parlays differently, so enter your book's actual odds.</div>
         </div>`;
     }, 20);
@@ -1252,6 +1288,18 @@
       document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (e2) {} t.remove(); return ok;
     }
   }
+  function councilSlip() {
+    if (!slip.length || !model) return;
+    const P = priceSlip(), text = slipText();
+    const dec = decimalFromAmerican(slipOdds) || (slip.every((l) => l.price != null) ? slip.reduce((d, l) => d * decimalFromAmerican(l.price), 1) : null);
+    const L = ["My bet slip:", text, "", "What my simulator says (thousands of simulated games; same-game legs priced together):"];
+    slip.forEach((l) => L.push(`- ${plain(l.label || legLabel(l))} (${l.game.replace("@", " @ ")}): model ${pctTxt(P.legP.get(l))}${l.price != null ? `, book ${oddsTxt(l.price)}${l.book ? " at " + l.book : ""}` : ""}`));
+    L.push(`All legs hit: ${(P.joint * 100).toFixed(1)}% (fair odds ${P.joint > 0 ? americanFromDecimal(1 / P.joint) : "n/a"}).`);
+    if (slip.length > 1) L.push(`If the legs were independent: ${(P.indep * 100).toFixed(1)}%; correlation ${(P.indep > 0 ? P.joint / P.indep : 1).toFixed(2)}x.`);
+    if (dec) L.push(`Odds I'd get: ${americanFromDecimal(dec)}; model EV ${((P.joint * dec - 1) * 100).toFixed(1)}%.`);
+    L.push("", MODEL_NOTE);
+    askCouncil(`Is this ${slip.length > 1 ? slip.length + "-leg parlay" : "bet"} worth playing? Check each leg against today's news (injuries, lineups, line moves), say which legs to keep or cut, and compare with my simulator's numbers.`, L.join("\n"));
+  }
   function copySlip() {
     if (!slip.length) return;
     copyText(slipText()).then((ok) => alertSlip(ok ? "Slip copied: paste it anywhere" : "Couldn't copy on this browser"));
@@ -1273,6 +1321,7 @@
     // re-renders the slip) before a click could land
     $("slipBody").addEventListener("pointerdown", (e) => {
       if (e.target.closest("#slipCopy2")) { e.preventDefault(); const o = $("slipOddsIn"); if (o) slipOdds = o.value.trim(); copySlip(); return; }
+      if (e.target.closest("#slipCouncil")) { e.preventDefault(); const o = $("slipOddsIn"); if (o) slipOdds = o.value.trim(); councilSlip(); return; }
       if (!e.target.closest("#slipSave")) return;
       e.preventDefault();
       const o = $("slipOddsIn"), st = $("slipStakeIn");
