@@ -236,7 +236,8 @@
     $("propTable").addEventListener("click", (e) => {
       const b = e.target.closest(".addleg"); if (!b) return;
       const d = b.dataset;
-      addLeg(d.stat === "td" ? { type: "td", pid: d.pid } : { type: "prop", pid: d.pid, stat: d.stat, dir: d.dir, line: +d.line });
+      const price = d.price != null ? { price: +d.price, book: "FanDuel" } : {};
+      addLeg(Object.assign(d.stat === "td" ? { type: "td", pid: d.pid } : { type: "prop", pid: d.pid, stat: d.stat, dir: d.dir, line: +d.line }, price));
     });
 
   }
@@ -1070,6 +1071,13 @@
     svg.innerHTML = h;
   }
 
+  // FanDuel's posted prop for this player/stat in the selected game (from the daily odds pull)
+  const oddsStr = (x) => (x > 0 ? "+" + x : "" + x);
+  function fdProp(pid, k, side) {
+    if (!edges) { fetchEdges().then((e) => e && renderProps()); return null; }
+    const game = cur.away + "@" + cur.home;
+    return edges.bets.find((b) => b.kind === "prop" && b.game === game && b.pid === pid && b.stat === k && b.side === side) || null;
+  }
   function renderProps() {
     if (!projResult) return;
     const k = $("statSel").value, tf = $("teamFilter").value;
@@ -1077,26 +1085,31 @@
     const minMean = { pry: 20, py: 20, pc: 2, ptd: 0.05, pint: 0.05, ra: 1, ry: 5, rec: 0.5, recy: 5, rry: 5, td: 0.03, pts: 1 }[k];
     const rows = ps.map((p) => ({ p, d: p.d[k], m: meanOf(p.d[k]) })).filter((x) => x.m >= minMean).sort((a, b) => b.m - a.m);
     if (k === "td") {
-      $("propTable").innerHTML = `<tr><th>Player</th><th>Team</th><th>Avg TDs</th><th>Anytime TD</th><th>Fair odds</th><th>2+ TDs</th><th>Parlay</th></tr>` +
+      $("propTable").innerHTML = `<tr><th>Player</th><th>Team</th><th>Avg TDs</th><th>Anytime TD</th><th>FanDuel</th><th>2+ TDs</th><th>Parlay</th></tr>` +
         rows.map(({ p, d, m }) => {
-          const p1 = pOver(d, 0.5), p2 = pOver(d, 1.5);
-          return `<tr><td><span class="plink" data-pid="${p.id}" data-stat="td">${p.name}</span><span class="pos">${p.pos}</span></td><td><span class="teamtag" style="background:${col(p.team)}"></span>${p.team}</td><td>${m.toFixed(2)}</td><td>${pct(p1)}</td><td>${american(p1)}</td><td>${pct(p2)}</td><td><button class="addleg" data-pid="${p.id}" data-stat="td" title="Add to parlay">+</button></td></tr>`;
+          const p1 = pOver(d, 0.5), p2 = pOver(d, 1.5), b = fdProp(p.id, "td", "yes");
+          return `<tr><td><span class="plink" data-pid="${p.id}" data-stat="td">${p.name}</span><span class="pos">${p.pos}</span></td><td><span class="teamtag" style="background:${col(p.team)}"></span>${p.team}</td><td>${m.toFixed(2)}</td><td>${pct(p1)}</td><td class="fd">${b ? oddsStr(b.price) : `<span class="dim">–</span>`}</td><td>${pct(p2)}</td><td><button class="addleg" data-pid="${p.id}" data-stat="td"${b ? ` data-price="${b.price}"` : ""} title="Add to parlay">+</button></td></tr>`;
         }).join("");
       return;
     }
-    $("propTable").innerHTML = `<tr><th>Player</th><th>Team</th><th>Mean</th><th>Median</th><th>10th–90th</th><th>Line</th><th>Over</th><th>Under</th><th>Fair over</th><th>Fair under</th><th>Parlay</th></tr>` +
+    $("propTable").innerHTML = `<tr><th>Player</th><th>Team</th><th>Mean</th><th>Median</th><th>10th–90th</th><th>Line</th><th>Over</th><th>Under</th><th>FanDuel line</th><th>FanDuel O / U</th><th>Parlay</th></tr>` +
       rows.map(({ p, d, m }) => {
         const key = p.id + "|" + k;
         const med = quant(d, 0.5);
-        const line = lines[key] != null ? lines[key] : Math.floor(med) + 0.5;
+        const fo = fdProp(p.id, k, "over"), fu = fdProp(p.id, k, "under"), fdLine = fo ? fo.line : fu ? fu.line : null;
+        // the Line box starts at FanDuel's line when it's posted, so Over/Under are for the bet you'd make
+        const line = lines[key] != null ? lines[key] : fdLine != null ? fdLine : Math.floor(med) + 0.5;
         const o = pOver(d, line);
         const under = d.filter((x) => x < line).length / d.length;
-        const cls = lines[key] != null ? (o >= 0.56 ? "edge-hi" : under >= 0.56 ? "edge-lo" : "") : "";
+        const onFd = fdLine != null && line === fdLine;
+        const cls = lines[key] != null || onFd ? (o >= 0.56 ? "edge-hi" : under >= 0.56 ? "edge-lo" : "") : "";
         return `<tr><td><span class="plink" data-pid="${p.id}" data-stat="${k}" data-line="${line}">${p.name}</span><span class="pos">${p.pos}</span></td><td><span class="teamtag" style="background:${col(p.team)}"></span>${p.team}</td>
           <td>${m.toFixed(1)}</td><td>${med}</td><td>${quant(d, 0.1)}–${quant(d, 0.9)}</td>
           <td><input data-key="${key}" type="number" step="0.5" value="${line}"></td>
-          <td class="${cls && o >= 0.56 ? cls : ""}">${pct(o)}</td><td class="${cls && under >= 0.56 ? cls : ""}">${pct(under)}</td><td>${american(o)}</td><td>${american(under)}</td>
-          <td><button class="addleg" data-pid="${p.id}" data-stat="${k}" data-dir="over" data-line="${line}" title="Add over to parlay">+O</button><button class="addleg" data-pid="${p.id}" data-stat="${k}" data-dir="under" data-line="${line}" title="Add under to parlay">+U</button></td></tr>`;
+          <td class="${cls && o >= 0.56 ? cls : ""}">${pct(o)}</td><td class="${cls && under >= 0.56 ? cls : ""}">${pct(under)}</td>
+          <td class="fd">${fdLine != null ? fdLine : `<span class="dim">–</span>`}</td>
+          <td class="fd">${fdLine != null ? `${fo && fo.price != null ? oddsStr(fo.price) : "–"} / ${fu && fu.price != null ? oddsStr(fu.price) : "–"}` : `<span class="dim">not posted</span>`}</td>
+          <td><button class="addleg" data-pid="${p.id}" data-stat="${k}" data-dir="over" data-line="${line}"${onFd && fo && fo.price != null ? ` data-price="${fo.price}"` : ""} title="Add over to parlay">+O</button><button class="addleg" data-pid="${p.id}" data-stat="${k}" data-dir="under" data-line="${line}"${onFd && fu && fu.price != null ? ` data-price="${fu.price}"` : ""} title="Add under to parlay">+U</button></td></tr>`;
       }).join("");
     $("propTable").querySelectorAll("input").forEach((inp) => (inp.onchange = () => { lines[inp.dataset.key] = +inp.value; renderProps(); }));
   }
