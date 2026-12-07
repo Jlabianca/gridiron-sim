@@ -19,7 +19,9 @@ from datetime import datetime, timedelta, timezone
 API = "https://api.the-odds-api.com/v4"
 SPORT = "americanfootball_nfl"
 PROP_MARKETS = ["player_pass_yds", "player_rush_yds", "player_reception_yds", "player_receptions", "player_anytime_td"]
-BOOKS = "draftkings,fanduel,betmgm,williamhill_us,espnbet,betrivers,fanatics"
+# FanDuel only, so prices on the site match the FanDuel app (set ODDS_BOOKS to compare more books;
+# with several books the site shows the best price among them)
+BOOKS = os.environ.get("ODDS_BOOKS", "fanduel")
 TEAMS = {
     "Arizona Cardinals": "ARI", "Atlanta Falcons": "ATL", "Baltimore Ravens": "BAL", "Buffalo Bills": "BUF",
     "Carolina Panthers": "CAR", "Chicago Bears": "CHI", "Cincinnati Bengals": "CIN", "Cleveland Browns": "CLE",

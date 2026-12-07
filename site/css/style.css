@@ -633,3 +633,9 @@ table.fv-ts td.hi { color: var(--good); font-weight: 700; }
 .council-btn:hover { background: rgba(214, 178, 94, 0.12) !important; }
 .sl-btns { flex-wrap: wrap; }
 .sl-btns #slipCouncil { flex: 1 0 100%; }
+.sl-asof { font: 11px var(--mono); color: var(--dim); padding: 2px 2px 10px; line-height: 1.5; }
+.sl-asof b { color: var(--text); font-weight: 600; }
+.sl-edit { display: flex; align-items: center; gap: 10px; margin-top: 5px; flex-wrap: wrap; }
+.sl-edit label { display: inline-flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--dim); }
+.sl-edit input { width: 66px; padding: 3px 6px; font: 12px var(--mono); }
+.sl-bk { font: 11px var(--mono); color: var(--accent); }

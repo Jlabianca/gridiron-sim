@@ -1236,9 +1236,15 @@
       const legRow = (l) => {
         const idx = slip.indexOf(l), p = P.legP.get(l);
         const lab = l.pid ? `<span class="plink" data-pid="${l.pid}" data-stat="${l.type === "td" ? "td" : l.stat}" data-line="${l.line != null ? l.line : ""}">${legLabel(l)}</span>` : legLabel(l);
-        return `<div class="sl-leg"><div class="sl-l">${lab}<div class="sl-sub">model ${Math.round(p * 100)}%${l.price != null ? ` · ${l.price > 0 ? "+" + l.price : l.price}${l.book ? " " + l.book : ""}` : ""}</div></div><button class="sl-x" data-rm="${idx}" title="Remove">✕</button></div>`;
+        // line and price boxes: type in what FanDuel shows right now and the model re-prices that exact bet
+        const hasLine = l.type === "spread" || l.type === "total" || l.type === "teamtotal" || l.type === "prop";
+        const edit = `<div class="sl-edit">${hasLine ? `<label>Line <input data-edit="line" data-i="${idx}" type="number" step="0.5" inputmode="decimal" value="${l.line}"></label>` : ""}
+          <label>Price <input data-edit="price" data-i="${idx}" inputmode="numeric" placeholder="-110" value="${l.price != null ? (l.price > 0 ? "+" + l.price : l.price) : ""}"></label>
+          ${l.book && l.price != null ? `<span class="sl-bk">${l.edited ? "your price" : l.book}</span>` : ""}</div>`;
+        return `<div class="sl-leg"><div class="sl-l">${lab}<div class="sl-sub">model ${Math.round(p * 100)}%${l.edited ? " · edited" : ""}</div>${edit}</div><button class="sl-x" data-rm="${idx}" title="Remove">✕</button></div>`;
       };
-      body.innerHTML = games.map((game) => {
+      const asOf = today && today.lines_updated ? new Date(today.lines_updated).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : null;
+      body.innerHTML = `<div class="sl-asof">${asOf ? `FanDuel prices as of <b>${asOf}</b>. ` : ""}Lines move: change any line or price below to match your app.</div>` + games.map((game) => {
         const [a, h] = game.split("@"), pg = P.perGame.find((x) => x.game === game);
         return `<div class="sl-game"><div class="sl-gh"><span><span style="color:${col(a)}">${a}</span> @ <span style="color:${col(h)}">${h}</span></span>${pg.legs > 1 ? `<span class="sl-sgp" title="Same-game legs are priced together">SGP ${Math.round(pg.joint * 100)}%</span>` : ""}</div>${slip.filter((l) => l.game === game).map(legRow).join("")}</div>`;
       }).join("") + `
@@ -1330,6 +1336,21 @@
       saveSlipAsBet();
     });
     $("slipBody").addEventListener("change", (e) => {
+      const ed = e.target.dataset.edit;
+      if (ed) {
+        const l = slip[+e.target.dataset.i]; if (!l) return;
+        const v = e.target.value.trim();
+        if (ed === "line" && v !== "" && !isNaN(+v) && +v !== l.line) {
+          l.line = +v; l.edited = true; delete l.label;
+          l.price = null; l.book = null;           // the old price was for the old line
+        }
+        if (ed === "price") {
+          const n = +v.replace(/[^0-9+-]/g, "");
+          if (v === "") { l.price = null; l.book = null; }
+          else if (decimalFromAmerican(n)) { l.price = n; l.book = "your price"; l.edited = true; }
+        }
+        saveSlip(); renderSlip(); return;
+      }
       if (e.target.id === "slipOddsIn") { slipOdds = e.target.value; renderSlip(); }
       if (e.target.id === "slipStakeIn") { slipStake = Math.max(1, +e.target.value || 10); renderSlip(); }
     });
@@ -1821,7 +1842,7 @@
 
     // grouped by game
     const games = e.games.filter((g) => !focus || g.game === focus).sort((a, b) => (a.commence < b.commence ? -1 : 1));
-    const hdr = `<div class="erow hdr"><span>Bet</span><span>Best price</span><span>Model vs book <span class="plegend"><span class="sw"></span>model <span class="tri">▼</span>book</span></span><span style="text-align:right">Edge</span><span style="text-align:right">EV</span><span style="text-align:right">Median</span></div>`;
+    const hdr = `<div class="erow hdr"><span>Bet</span><span>FanDuel</span><span>Model vs book <span class="plegend"><span class="sw"></span>model <span class="tri">▼</span>book</span></span><span style="text-align:right">Edge</span><span style="text-align:right">EV</span><span style="text-align:right">Median</span></div>`;
     $("edGames").innerHTML = games.map((g) => {
       const rows = shown.filter((b) => b.game === g.game);
       if (!rows.length && !focus) return "";
