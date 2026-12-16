@@ -1,0 +1,170 @@
+{
+ "season": 2026,
+ "updated": "2026-12-16",
+ "source": "Reported contract incentives (Spotrac/Action Network/Dimers, week 15). Statistical incentives only; playing-time, Pro Bowl and team-result bonuses aren't tracked.",
+ "incentives": [
+  {
+   "player": "T.J. Hockenson",
+   "pid": "00-0035229",
+   "team": "MIN",
+   "stat": "recy",
+   "target": 600,
+   "pays": 750000
+  },
+  {
+   "player": "T.J. Hockenson",
+   "pid": "00-0035229",
+   "team": "MIN",
+   "stat": "rec",
+   "target": 60,
+   "pays": 750000
+  },
+  {
+   "player": "Isaiah Likely",
+   "pid": "00-0037838",
+   "team": "NYG",
+   "stat": "rec",
+   "target": 70,
+   "pays": 500000
+  },
+  {
+   "player": "Isaiah Likely",
+   "pid": "00-0037838",
+   "team": "NYG",
+   "stat": "recy",
+   "target": 750,
+   "pays": 500000
+  },
+  {
+   "player": "Isaiah Likely",
+   "pid": "00-0037838",
+   "team": "NYG",
+   "stat": "rectd",
+   "target": 10,
+   "pays": 750000
+  },
+  {
+   "player": "Isaiah Likely",
+   "pid": "00-0037838",
+   "team": "NYG",
+   "stat": "recy",
+   "target": 850,
+   "pays": 750000,
+   "note": "top yardage tier"
+  },
+  {
+   "player": "Isaiah Likely",
+   "pid": "00-0037838",
+   "team": "NYG",
+   "stat": "rec",
+   "target": 80,
+   "pays": 750000,
+   "note": "top catch tier"
+  },
+  {
+   "player": "Ryan Flournoy",
+   "pid": "00-0039410",
+   "team": "DAL",
+   "stat": "recy",
+   "target": 550,
+   "pays": 500000,
+   "note": "also needs a Cowboys playoff berth"
+  },
+  {
+   "player": "Emanuel Wilson",
+   "pid": "00-0038797",
+   "team": "SEA",
+   "stat": "ry",
+   "target": 600,
+   "pays": 250000
+  },
+  {
+   "player": "Christian Watson",
+   "pid": "00-0038124",
+   "team": "GB",
+   "stat": "recy",
+   "target": 1200,
+   "pays": 1150000
+  },
+  {
+   "player": "Christian Watson",
+   "pid": "00-0038124",
+   "team": "GB",
+   "stat": "rec",
+   "target": 75,
+   "pays": 350000
+  },
+  {
+   "player": "Tommy Tremble",
+   "pid": "00-0037005",
+   "team": "CAR",
+   "stat": "rec",
+   "target": 40,
+   "pays": 250000
+  },
+  {
+   "player": "Kenneth Walker III",
+   "pid": "00-0038134",
+   "team": "KC",
+   "stat": "scrim",
+   "target": 1350,
+   "pays": 200000
+  },
+  {
+   "player": "D.J. Wonnum",
+   "pid": "00-0036335",
+   "team": "DET",
+   "stat": "sacks",
+   "target": 10,
+   "pays": 250000
+  },
+  {
+   "player": "Ty Johnson",
+   "pid": "00-0035537",
+   "team": "BUF",
+   "stat": "recy",
+   "target": 300,
+   "pays": 125000
+  },
+  {
+   "player": "Tyler Allgeier",
+   "pid": "00-0037263",
+   "team": "ARI",
+   "stat": "ry",
+   "target": 650,
+   "pays": 500000
+  },
+  {
+   "player": "Chris Olave",
+   "pid": "00-0037239",
+   "team": "NO",
+   "stat": "recy",
+   "target": 1200,
+   "pays": 400000
+  },
+  {
+   "player": "Jonathan Taylor",
+   "pid": "00-0036223",
+   "team": "IND",
+   "stat": "scrim",
+   "target": 1500,
+   "pays": 375000
+  },
+  {
+   "player": "Tony Pollard",
+   "pid": "00-0035261",
+   "team": "TEN",
+   "stat": "ry",
+   "target": 1100,
+   "pays": 250000
+  },
+  {
+   "player": "Hunter Henry",
+   "pid": "00-0033090",
+   "team": "NE",
+   "stat": "rec",
+   "target": 50,
+   "pays": 400000
+  }
+ ]
+}

@@ -279,6 +279,41 @@
   }
   const dayName = (d) => new Date(d + "T12:00").toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
   const kick = (t) => { if (!t) return ""; const [h, m] = t.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"} ET`; };
+  // ---------------- incentive watch (Today page) ----------------
+  let incData = null, incLoading = null;
+  const money = (x) => (x >= 1e6 ? "$" + (x / 1e6).toFixed(x % 1e6 ? 2 : 0).replace(/0$/, "") + "M" : "$" + Math.round(x / 1000) + "K");
+  const incShort = { "receiving yards": "rec yds", "rushing yards": "rush yds", "scrimmage yards": "scrimmage yds", "receptions": "catches", "receiving TDs": "rec TDs", "rushing TDs": "rush TDs", "passing yards": "pass yds", "sacks": "sacks" };
+  function renderIncentives() {
+    if (!incLoading) incLoading = fetch("data/incentives.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)).then((d) => (incData = d)).catch(() => null);
+    incLoading.then(() => {
+      const box = $("tdInc");
+      if (!incData || !incData.items || !incData.items.length) { box.innerHTML = ""; return; }
+      const live = incData.items.filter((i) => !i.earned && i.games_left > 0)
+        .sort((a, b) => (b.p_week || 0) - (a.p_week || 0) || a.need / a.target - b.need / b.target);
+      const done = incData.items.filter((i) => i.earned);
+      const pctTxt = (p) => (p == null ? "–" : Math.round(p * 100) + "%");
+      const row = (i) => {
+        const fill = Math.min(100, (i.current / i.target) * 100);
+        const nx = i.next ? `${i.next.home ? "vs" : "@"} ${i.next.opp} · ${new Date(i.next.date + "T12:00").toLocaleDateString([], { weekday: "short" })}` : "";
+        const leg = i.leg && i.next ? { game: i.next.game, type: "prop", pid: i.pid, stat: i.leg.stat, dir: "over", line: i.leg.line } : null;
+        const nm = i.leg ? `<span class="plink" data-pid="${i.pid}" data-stat="${i.leg.stat}" data-line="${i.leg.line}">${i.player}</span>` : i.player;
+        const hot = (i.p_week || 0) >= 0.6 ? " hot" : "";
+        return `<div class="inc-row${hot}">
+          <div class="inc-top"><span class="teamtag" style="background:${col(i.team)}"></span><b>${nm}</b><span class="inc-nx">${i.team} ${nx}</span><span class="inc-pay">${money(i.pays)}</span></div>
+          <div class="inc-need">Needs <b>${i.need % 1 ? i.need : Math.round(i.need)} ${incShort[i.label] || i.label}</b> to reach ${i.target.toLocaleString()}${i.note ? ` <span class="inc-note">· ${i.note}</span>` : ""}</div>
+          <div class="inc-bar"><i style="width:${fill}%"></i><span>${(+i.current).toLocaleString()} / ${i.target.toLocaleString()}</span></div>
+          <div class="inc-odds"><span>This week <b>${pctTxt(i.p_week)}</b></span><span>By season's end <b>${pctTxt(i.p_season)}</b></span><span class="dim">${i.per_game} a game · ${i.games_left} left</span>${leg ? legBtn(leg, "+ slip", `Add ${i.player} over ${i.leg.line} to the bet slip`) : ""}</div>
+        </div>`;
+      };
+      const first = live.slice(0, 6), rest = live.slice(6);
+      box.innerHTML = `<div class="td-inc"><div class="inc-h"><h3>Incentive watch</h3><span class="dim">contract bonuses within reach · list updated ${new Date(incData.list_updated + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span></div>
+        <div class="inc-grid">${first.map(row).join("")}</div>
+        ${rest.length ? `<details class="inc-more"><summary>${rest.length} more</summary><div class="inc-grid">${rest.map(row).join("")}</div></details>` : ""}
+        ${done.length ? `<details class="inc-more"><summary>Already earned (${done.length})</summary><div class="inc-done">${done.map((i) => `<span>✓ <b>${i.player}</b> ${i.target.toLocaleString()} ${incShort[i.label] || i.label} · ${money(i.pays)}</span>`).join("")}</div></details>` : ""}
+        <p class="inc-foot">Chances come from each player's own games: <b>this week</b> is how often he's put up what he still needs in one game (last 8), <b>by season's end</b> assumes he plays every remaining game. Only stat bonuses are listed; playing-time, Pro Bowl and team bonuses aren't tracked.</p></div>`;
+    });
+  }
+
   function renderToday() {
     const T = today;
     if (!T || !T.games.length) {
@@ -295,6 +330,7 @@
         <div class="bt">${b.pid ? `<span class="plink" data-pid="${b.pid}" data-stat="${b.stat}" data-line="${b.line}">${betText(b)}</span>` : betText(b)} ${conf(b.conf)}</div>
         <div class="why"><b>${b.price > 0 ? "+" + b.price : b.price}</b> at ${b.book}. Model gives it <b>${Math.round(b.p * 100)}%</b> vs. the book's ${Math.round(b.p_implied * 100)}%. ${b.pid || b.kind !== "prop" ? legBtn(legFromBet(b), "+ slip") : ""}</div></div>`;
     }).join("")}</div></div>` : "";
+    renderIncentives();
     // games by day
     const pickHtml = (k, v, label, sub, leg) => `<div class="tg-pick"><div class="k">${k}${leg ? legBtn(leg) : ""}</div><div class="v">${v}</div>${label ? conf(label) : ""}${sub ? `<div class="k" style="margin-top:3px;text-transform:none;letter-spacing:0">${sub}</div>` : ""}</div>`;
     const wxBadge = (g) => {
