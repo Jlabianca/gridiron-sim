@@ -76,6 +76,7 @@
       weatherChanged();
     });
     renderGames();
+    loadInc().then(() => { renderGames(); renderProjInc(); });   // 💰 badges once the incentive list is in
   }
   function renderGames() {
     const w = +$("weekSel").value;
@@ -84,7 +85,9 @@
       const sel = g.away === cur.away && g.home === cur.home ? "sel" : "";
       const ec = g.home_score == null ? edgeCount(g.away, g.home) : 0;
       const dot = ec ? `<span class="edot" title="${ec} bets the model likes (5%+ edge)">${ec}</span>` : "";
-      return `<button class="${sel}" data-a="${g.away}" data-h="${g.home}" data-w="${g.week}">${g.away} @ ${g.home}${fin}${dot}</button>`;
+      const ni = g.home_score == null ? incForGame(g.away, g.home).length : 0;
+      const inc = ni ? `<span class="idot" title="${ni} contract incentive${ni === 1 ? "" : "s"} in play">💰${ni > 1 ? ni : ""}</span>` : "";
+      return `<button class="${sel}" data-a="${g.away}" data-h="${g.home}" data-w="${g.week}">${g.away} @ ${g.home}${fin}${dot}${inc}</button>`;
     }).join("");
     $("gameList").querySelectorAll("button").forEach((b) => (b.onclick = () => selectGame({ away: b.dataset.a, home: b.dataset.h, week: +b.dataset.w })));
   }
@@ -109,6 +112,7 @@
     newGame(s || randSeed());
     if (edges && $("tab-edges").classList.contains("active")) renderEdges();
     if ($("tab-proj").classList.contains("active")) projMode();
+    renderProjInc();
   }
   // the exact schedule game that's selected (the picker knows the week; elsewhere use the next unplayed one)
   function selectedGame() {
@@ -282,10 +286,40 @@
   // ---------------- incentive watch (Today page) ----------------
   let incData = null, incLoading = null;
   const money = (x) => (x >= 1e6 ? "$" + (x / 1e6).toFixed(x % 1e6 ? 2 : 0).replace(/0$/, "") + "M" : "$" + Math.round(x / 1000) + "K");
+  const incUnit = (i) => { const u = incShort[i.label] || i.label; return i.need === 1 ? u.replace(/catches$/, "catch").replace(/sacks$/, "sack").replace(/TDs$/, "TD") : u; };
   const incShort = { "receiving yards": "rec yds", "rushing yards": "rush yds", "scrimmage yards": "scrimmage yds", "receptions": "catches", "receiving TDs": "rec TDs", "rushing TDs": "rush TDs", "passing yards": "pass yds", "sacks": "sacks" };
-  function renderIncentives() {
+  function loadInc() {
     if (!incLoading) incLoading = fetch("data/incentives.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)).then((d) => (incData = d)).catch(() => null);
-    incLoading.then(() => {
+    return incLoading;
+  }
+  // incentives still open for players in one game (matched on the game the player's team plays next)
+  function incForGame(away, home) {
+    if (!incData || !incData.items) return [];
+    return incData.items.filter((i) => !i.earned && i.next && i.next.game === `${away}@${home}`)
+      .sort((a, b) => (b.p_week || 0) - (a.p_week || 0));
+  }
+  // Projections & props: "Incentives in this game" panel for the selected game
+  function renderProjInc() {
+    Promise.all([loadInc(), fetchEdges()]).then(() => {
+      const box = $("projInc"); if (!box) return;
+      const g = selectedGame();
+      const list = g && g.home_score == null ? incForGame(cur.away, cur.home) : [];
+      if (!list.length) { box.innerHTML = ""; return; }
+      const pctTxt = (p) => (p == null ? "–" : Math.round(p * 100) + "%");
+      box.innerHTML = `<div class="pi-box"><div class="pi-h">💰 Incentives in this game <span class="dim">${list.length} bonus${list.length === 1 ? "" : "es"} in play</span></div>
+        <div class="pi-list">${list.map((i) => {
+          const fo = i.leg ? fdProp(i.pid, i.leg.stat, "over") : null;
+          const leg = i.leg ? { game: i.next.game, type: "prop", pid: i.pid, stat: i.leg.stat, dir: "over", line: i.leg.line } : null;
+          const nm = i.leg ? `<span class="plink" data-pid="${i.pid}" data-stat="${i.leg.stat}" data-line="${i.leg.line}">${i.player}</span>` : i.player;
+          return `<div class="pi-row"><span class="teamtag" style="background:${col(i.team)}"></span>
+            <div class="pi-main"><b>${nm}</b> needs <b>${i.need % 1 ? i.need : Math.round(i.need)} ${incUnit(i)}</b> for ${i.target.toLocaleString()} <span class="pi-pay">${money(i.pays)}</span>
+              <div class="pi-sub">${(+i.current).toLocaleString()} so far · this week <b>${pctTxt(i.p_week)}</b>${fo ? ` · FanDuel line <b>${fo.line}</b> ${fo.line + 0.5 >= i.need ? "(he needs less than the line)" : "(needs more than the line)"}` : ""}${i.note ? " · " + i.note : ""}</div></div>
+            ${leg ? legBtn(leg, "+ slip", `Add ${i.player} over ${i.leg.line} to the bet slip`) : ""}</div>`;
+        }).join("")}</div></div>`;
+    });
+  }
+  function renderIncentives() {
+    loadInc().then(() => {
       const box = $("tdInc");
       if (!incData || !incData.items || !incData.items.length) { box.innerHTML = ""; return; }
       const live = incData.items.filter((i) => !i.earned && i.games_left > 0)
@@ -300,7 +334,7 @@
         const hot = (i.p_week || 0) >= 0.6 ? " hot" : "";
         return `<div class="inc-row${hot}">
           <div class="inc-top"><span class="teamtag" style="background:${col(i.team)}"></span><b>${nm}</b><span class="inc-nx">${i.team} ${nx}</span><span class="inc-pay">${money(i.pays)}</span></div>
-          <div class="inc-need">Needs <b>${i.need % 1 ? i.need : Math.round(i.need)} ${incShort[i.label] || i.label}</b> to reach ${i.target.toLocaleString()}${i.note ? ` <span class="inc-note">· ${i.note}</span>` : ""}</div>
+          <div class="inc-need">Needs <b>${i.need % 1 ? i.need : Math.round(i.need)} ${incUnit(i)}</b> to reach ${i.target.toLocaleString()}${i.note ? ` <span class="inc-note">· ${i.note}</span>` : ""}</div>
           <div class="inc-bar"><i style="width:${fill}%"></i><span>${(+i.current).toLocaleString()} / ${i.target.toLocaleString()}</span></div>
           <div class="inc-odds"><span>This week <b>${pctTxt(i.p_week)}</b></span><span>By season's end <b>${pctTxt(i.p_season)}</b></span><span class="dim">${i.per_game} a game · ${i.games_left} left</span>${leg ? legBtn(leg, "+ slip", `Add ${i.player} over ${i.leg.line} to the bet slip`) : ""}</div>
         </div>`;
