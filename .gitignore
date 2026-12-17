@@ -6,3 +6,5 @@ site/data/box/
 site/data/agree.json
 site/data/incentives.json
 site/data/today.json
+site/data/edges.json
+site/data/picks.json

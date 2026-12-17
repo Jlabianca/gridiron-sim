@@ -76,7 +76,8 @@
       weatherChanged();
     });
     renderGames();
-    loadInc().then(() => { renderGames(); renderProjInc(); });   // 💰 badges once the incentive list is in
+    loadInc().then(() => { renderGames(); renderProjInc(); });
+    renderPicks();   // 💰 badges once the incentive list is in
   }
   function renderGames() {
     const w = +$("weekSel").value;
@@ -112,7 +113,7 @@
     newGame(s || randSeed());
     if (edges && $("tab-edges").classList.contains("active")) renderEdges();
     if ($("tab-proj").classList.contains("active")) projMode();
-    renderProjInc();
+    renderProjInc(); renderPicks();
   }
   // the exact schedule game that's selected (the picker knows the week; elsewhere use the next unplayed one)
   function selectedGame() {
@@ -298,6 +299,64 @@
     return incData.items.filter((i) => !i.earned && i.next && i.next.game === `${away}@${home}`)
       .sort((a, b) => (b.p_week || 0) - (a.p_week || 0));
   }
+  // ---------------- model picks (Projections & props) ----------------
+  let picksData = null, picksLoading = null;
+  const loadPicks = () => (picksLoading = picksLoading || fetch("data/picks.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)).then((d) => (picksData = d)).catch(() => null));
+  const ordN = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+  const POS_PL = { QB: "QBs", RB: "RBs", WR: "WRs", TE: "TEs" };
+  const UNIT_S = { py: "passing yards", ry: "rushing yards", recy: "receiving yards", rec: "catches", td: "touchdowns" };
+  function pickChart(pk) {
+    const vals = pk.last10.map((x) => x.v), n = vals.length;
+    if (!n) return `<div class="dim mono pk-empty">No games yet this season.</div>`;
+    const W = 300, H = 120, pb = 16, pt = 8, line = pk.stat === "td" ? 0.5 : pk.line;
+    const top = Math.max(line * 1.25, ...vals, 1), bw = (W - 8) / n;
+    const Y = (v) => pt + (1 - v / top) * (H - pt - pb);
+    const hit = (v) => (pk.side === "over" ? v > pk.line : pk.side === "under" ? v < pk.line : v >= 1);
+    const bars = pk.last10.map((x, i) => {
+      const h = Math.max(2, H - pb - Y(x.v)), xx = 4 + i * bw + bw * 0.18, w = bw * 0.64;
+      return `<g><title>Wk ${x.week} vs ${x.opp}: ${x.v}</title><path d="M${xx},${H - pb} v${-(h - 3)} q0,-3 3,-3 h${w - 6} q3,0 3,3 v${h - 3} z" class="${hit(x.v) ? "pk-hit" : "pk-miss"}"/>
+        <text x="${xx + w / 2}" y="${H - 4}" text-anchor="middle" class="pk-ax">${x.v}</text></g>`;
+    }).join("");
+    return `<svg viewBox="0 0 ${W} ${H}" class="pk-chart" role="img" aria-label="Last ${n} games: ${pk.hits[0]} of ${n} ${pk.side === "yes" ? "with a TD" : pk.side}">
+      ${bars}<line x1="2" x2="${W - 2}" y1="${Y(line)}" y2="${Y(line)}" class="pk-line"/></svg>
+      <div class="pk-cap">Newest on the right · dashed line = ${pk.stat === "td" ? "scored" : "tonight's line, " + pk.line}</div>`;
+  }
+  function pickCard(pk, game) {
+    const leg = pk.stat === "td" ? { game, type: "td", pid: pk.pid, price: pk.price, book: "FanDuel" }
+      : { game, type: "prop", pid: pk.pid, stat: pk.stat, dir: pk.side, line: pk.line, price: pk.price, book: "FanDuel" };
+    const d = pk.defense, side = pk.side === "yes" ? "Scored" : pk.side === "over" ? "Over" : "Under";
+    const tiles = pk.stat === "td"
+      ? `<div><b>${Math.round(pk.p * 100)}%</b><span>Model probability</span></div><div class="pk-g g-${pk.grade.replace("+", "p")}"><b>${pk.grade}</b><span>Grade</span></div><div><b>${pk.season_td_games ? pk.season_td_games.join("/") : "–"}</b><span>Games with a TD</span></div>`
+      : `<div><b>${pk.projected}</b><span>Projected ${UNIT_S[pk.stat].split(" ").pop()}</span></div><div><b>${Math.round(pk.p * 100)}%</b><span>Model probability</span></div><div class="pk-g g-${pk.grade.replace("+", "p")}"><b>${pk.grade}</b><span>Grade</span></div>`;
+    const stat = pk.stat === "td" ? "touchdowns" : UNIT_S[pk.stat];
+    return `<article class="pk-card" style="--tc:${col(pk.team)}">
+      <header class="pk-head"><div class="pk-name"><span class="plink" data-pid="${pk.pid}" data-stat="${pk.stat}" data-line="${pk.stat === "td" ? 0.5 : pk.line}">${pk.player}</span></div>
+        <div class="pk-meta">${pk.pos} · ${NICK[pk.team]} vs ${NICK[pk.opp]}</div></header>
+      <div class="pk-pick"><div class="pk-line1">${pk.stat === "td" ? "Anytime" : `${pk.side === "over" ? "Over" : "Under"} ${pk.line}`}</div><div class="pk-line2">${pk.stat === "td" ? "Touchdown" : pk.label.replace(/^(Over|Under) [\d.]+ /, "")}</div>
+        <p>${pk.why}</p></div>
+      <div class="pk-tiles">${tiles}</div>
+      <section class="pk-sec"><div class="pk-sh"><span>Last ${pk.last10.length} games</span><span class="pk-tag">${pk.hits[0]} of ${pk.hits[1]} ${pk.side === "yes" ? "scored" : pk.side}</span></div>${pickChart(pk)}</section>
+      ${d ? `<section class="pk-sec pk-mu"><div class="pk-sh"><span>The matchup</span></div><div class="pk-rank"><span class="teamtag" style="background:${col(pk.opp)}"></span><b>${ordN(d.rank)}</b><span>fewest allowed</span></div>
+        <p>The ${NICK[pk.opp]} allow <b>${d.per_game}</b> ${stat} a game to ${POS_PL[pk.pos] || pk.pos + "s"}. League average ${d.league}.</p></section>` : ""}
+      <section class="pk-sec"><div class="pk-sh"><span>FanDuel price${pk.alts.length ? " and alt lines" : ""}</span></div>
+        <div class="pk-px"><span><b>${pk.label}</b><i>${pk.hits[0]} of last ${pk.hits[1]}</i></span><span class="pk-pr">${pk.price > 0 ? "+" + pk.price : pk.price}</span></div>
+        ${pk.alts.map((a) => `<div class="pk-px"><span><b>${a.side} ${a.line}</b><i>${a.hits} of last ${pk.hits[1]}</i></span><span class="pk-pr">${a.price > 0 ? "+" + a.price : a.price}</span></div>`).join("")}</section>
+      <div class="pk-foot">${legBtn(leg, "+ Add to slip", `Add ${pk.player} ${pk.label} to the bet slip`)}<span class="dim">${pk.ev > 0 ? "+" : ""}${Math.round(pk.ev * 100)}% EV at ${pk.price > 0 ? "+" + pk.price : pk.price}</span></div>
+    </article>`;
+  }
+  function renderPicks() {
+    loadPicks().then(() => {
+      const box = $("projPicks"); if (!box) return;
+      const g = selectedGame();
+      if (!g || g.home_score != null || !picksData) { box.innerHTML = ""; return; }
+      const pg = (picksData.games || []).find((x) => x.away === cur.away && x.home === cur.home);
+      if (!pg) { box.innerHTML = ""; return; }
+      box.innerHTML = `<div class="pk-wrap"><div class="pk-title"><h3>Model picks</h3><span class="dim">the 3 best FanDuel props in this game by the model · past games, not guarantees</span></div>
+        ${pg.picks.length ? `<div class="pk-grid">${pg.picks.map((pk) => pickCard(pk, pg.game)).join("")}</div>`
+          : `<div class="pk-none">${pg.props_posted ? "No FanDuel prop in this game clears the bar right now (model 52–80%, positive value, −300 or longer)." : "Picks show up once FanDuel posts this game's props, about 1–2 days before kickoff."}</div>`}</div>`;
+    });
+  }
+
   // Projections & props: "Incentives in this game" panel for the selected game
   function renderProjInc() {
     Promise.all([loadInc(), fetchEdges()]).then(() => {
