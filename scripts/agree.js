@@ -120,14 +120,14 @@ const PSTAT = {
   rry: { label: "Rush + Rec Yards", ladder: [40, 50, 60, 70, 80, 90, 100, 125, 150], roles: ["RB"] },
   td: { label: "Anytime TD", ladder: [1], roles: ["RB", "WR", "TE"], binary: true },
 };
+const ALT_MKT = { py: "player_pass_yds_alternate", ry: "player_rush_yds_alternate", recy: "player_reception_yds_alternate", rec: "player_receptions_alternate",
+  rry: "player_rush_reception_yds_alternate", ptd: "player_pass_tds_alternate" };
+const MAIN_MKT = { pa: "player_pass_attempts", pc: "player_pass_completions", ra: "player_rush_attempts" };
 const ODDS_STAT = { player_pass_yds: "py", player_rush_yds: "ry", player_reception_yds: "recy", player_receptions: "rec", player_anytime_td: "td" };
 // team lines: [key, metric, period label, ladder, direction(s)]
 // team totals: alternate lines exist for the full game; halves and quarters only get a main line
 const TSTAT = [
   { key: "pts", label: "Team Total Points", alt: true },
-  { key: "h1", label: "1st Half Team Total" },
-  { key: "h2", label: "2nd Half Team Total" },
-  { key: "q1", label: "1st Quarter Team Total" },
 ];
 const BIN = [
   { key: "first", label: "Scores First", period: "game" },
@@ -138,6 +138,9 @@ const BIN = [
   { key: "lastwins", label: "Will the Team That Scores Last Win the Game?", period: "game", game: true },
 ];
 
+const dedupe = (arr, key) => { const seen = new Set(); return arr.filter((r) => { const k = key(r); if (seen.has(k)) return false; seen.add(k); return true; }); };
+const implied = (am) => (am < 0 ? -am / (-am + 100) : 100 / (am + 100));
+const FD = "FanDuel";
 const fmtLine = (x) => (Number.isInteger(x) ? x + ".0" : "" + x);
 const sgn = (x) => (x > 0 ? "+" + x : "" + x);
 const count = (vals, f) => [vals.filter(f).length, vals.length];
@@ -181,6 +184,13 @@ let nAgree = 0;
 
 for (const g of games) {
   const oddsG = Object.values(odds.games || {}).find((o) => o.away === g.away && o.home === g.home) || {};
+  // FanDuel's posted alternate and period lines for this game (from fetch_odds.py "alts"):
+  // {market: [[who, side, point, price], ...]}; who = player / team / "" (game), side = Over / Under / team
+  const AL = oddsG.alts || {};
+  const fdRows = (markets) => markets.flatMap((m) => (AL[m] || []).map((r) => ({ who: r[0], side: r[1], point: r[2], price: r[3], market: m })));
+  const fdSpreads = (markets, team) => dedupe(fdRows(markets).filter((r) => r.side === team && r.point != null).map((r) => ({ line: r.point, price: r.price })), (r) => r.line);
+  const fdTotals = (markets, who) => dedupe(fdRows(markets).filter((r) => r.who === who && r.point != null && (r.side === "Over" || r.side === "Under"))
+    .map((r) => ({ x: r.point, dir: r.side, price: r.price })), (r) => r.dir + r.x);
   const weather = g.weather && g.weather.features ? g.weather.features : null;
   const agg = Sim.simulateMany(model, { away: g.away, home: g.home, seed: 4242, weather }, N);
   const n = agg.n;
@@ -199,6 +209,7 @@ for (const g of games) {
       // L: {who, label, side, posted, price, book, model, hit, allow, recent:[k,n], est, fam}
       if (L.hit[1] < MIN_N || L.allow[1] < MIN_N) return;
       const rh = rate(L.hit), ra = rate(L.allow);
+      if (L.posted && L.price != null) L.est = implied(L.price);
       if (L.est == null) L.est = L.model != null ? 0.5 * L.model + 0.5 * rate(L.recent) : rate(L.recent);
       if (L.posted && L.price != null ? L.price <= POSTED_HEAVY : L.est >= HEAVY) return;
       if (rh >= HIT && ra >= HIT) lines.push(L);
@@ -216,7 +227,9 @@ for (const g of games) {
     const posted = spHome == null ? null : t === g.home ? spHome : -spHome;
     const spreadLines = [];
     if (posted != null) spreadLines.push({ line: posted, posted: true, price: t === g.home ? oddsG.spread_home_price : oddsG.spread_away_price, book: t === g.home ? oddsG.spread_home_book : oddsG.spread_away_book });
-    for (let x = -13.5; x <= 13.5; x += 1) spreadLines.push({ line: x });
+    const fdSp = fdSpreads(["alternate_spreads"], t).filter((r) => r.line !== posted);
+    if (fdSp.length) fdSp.forEach((r) => spreadLines.push({ line: r.line, posted: true, price: r.price, book: FD }));
+    else for (let x = -13.5; x <= 13.5; x += 1) spreadLines.push({ line: x });
     const recentT = mine.slice(-RECENT);
     for (const s of spreadLines) {
       const f = (v) => v.margin + s.line > 0;
@@ -229,10 +242,13 @@ for (const g of games) {
       const pm = (g2) => (ts.key === "pts" ? pModel(tm, g2) : periodP(tm, ts.key, g2));
       const proj = ts.key === "pts" ? median(Array.from(tm)) : median(Array.from(tm, (y, i) => Math.round(y * SHARES[(i * 7919) % SHARES.length][ts.key])));
       const main = half((proj + median(recentT.map((v) => v[ts.key]))) / 2);
-      const xs = ts.alt ? range(main - 10, main + 10, 1) : [main];
-      for (const x of xs) for (const dir of ["Over", "Under"]) {
+      const fdT = fdTotals(["team_totals", "alternate_team_totals"], t);
+      const opts = fdT.length ? fdT.map((r) => ({ x: r.x, dir: r.dir, price: r.price }))
+        : (ts.alt ? range(main - 10, main + 10, 1) : [main]).flatMap((x) => [{ x, dir: "Over" }, { x, dir: "Under" }]);
+      for (const { x, dir, price } of opts) {
         const f = dir === "Over" ? (v) => v[ts.key] > x : (v) => v[ts.key] < x;
-        consider({ fam: "t_" + ts.key + dir, who: t, teamLine: true, label: x === main ? ts.label : "Alt " + ts.label, side: `${dir} ${x}`, posted: false, estMain: x === main,
+        consider({ fam: "t_" + ts.key + dir, who: t, teamLine: true, label: price != null ? ts.label : x === main ? ts.label : "Alt " + ts.label, side: `${dir} ${x}`,
+          posted: price != null, price, book: price != null ? FD : null, estMain: price == null && x === main,
           model: pm((y) => (dir === "Over" ? y > x : y < x)), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: dir === "Over" ? x : -x });
       }
     }
@@ -256,26 +272,36 @@ for (const g of games) {
       const [T, O] = perSim(per), isHalf = per[0] === "h";
       // team total for the period
       const tMain = half((mean(Array.from(T)) + mean(recentT.map((v) => v["t_" + per]))) / 2);
-      for (const x of isHalf ? range(Math.max(0.5, tMain - 8), tMain + 8, 1) : [tMain]) for (const dir of ["Over", "Under"]) {
+      const fdTT = fdTotals(["team_totals_" + per, "alternate_team_totals_" + per], t);
+      const ttOpts = fdTT.length ? fdTT : (isHalf ? range(Math.max(0.5, tMain - 8), tMain + 8, 1) : [tMain]).flatMap((x) => [{ x, dir: "Over" }, { x, dir: "Under" }]);
+      for (const { x, dir, price } of ttOpts) {
         const f = dir === "Over" ? (v) => v["t_" + per] > x : (v) => v["t_" + per] < x;
-        consider({ fam: "tt_" + per + "_" + dir, who: t, teamLine: true, label: `${x === tMain ? "" : "Alt "}${PER_NAME[per]} Team Total`, side: `${dir} ${x}`, posted: false, estMain: x === tMain,
+        consider({ fam: "tt_" + per + "_" + dir, who: t, teamLine: true, label: `${price == null && x !== tMain ? "Alt " : ""}${PER_NAME[per]} Team Total`, side: `${dir} ${x}`,
+          posted: price != null, price, book: price != null ? FD : null, estMain: price == null && x === tMain,
           model: frac(T, (y) => (dir === "Over" ? y > x : y < x)), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: 0 });
       }
       // period spread: "Chiefs 2nd Half Spread +3.5"
       const M = Array.from(T, (y, i) => y - O[i]);
       const sMain = half(-median(M));
-      for (const x of range(sMain - (isHalf ? 6 : 2), sMain + (isHalf ? 6 : 2), 1)) {
+      const fdPS = fdSpreads(["spreads_" + per, "alternate_spreads_" + per], t);
+      const spOpts = fdPS.length ? fdPS.map((r) => ({ x: r.line, price: r.price })) : range(sMain - (isHalf ? 6 : 2), sMain + (isHalf ? 6 : 2), 1).map((x) => ({ x }));
+      for (const { x, price } of spOpts) {
         const f = (v) => v["m_" + per] + x > 0;
-        consider({ fam: "sp_" + per, who: t, teamLine: true, label: `${x === sMain ? "" : "Alt "}${PER_NAME[per]} Spread`, side: sgn(x), posted: false, estMain: x === sMain,
+        consider({ fam: "sp_" + per, who: t, teamLine: true, label: `${price == null && x !== sMain ? "Alt " : ""}${PER_NAME[per]} Spread`, side: sgn(x),
+          posted: price != null, price, book: price != null ? FD : null, estMain: price == null && x === sMain,
           model: frac(M, (y) => y + x > 0), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: 0 });
       }
       // game total for the period (both teams), listed once under the away team
       if (t === g.away) {
         const G = Array.from(T, (y, i) => y + O[i]);
         const gMain = half((mean(G) + mean(recentT.map((v) => v["g_" + per]))) / 2);
-        for (const x of range(Math.max(0.5, gMain - (isHalf ? 10 : 4)), gMain + (isHalf ? 10 : 4), 1)) for (const dir of ["Over", "Under"]) {
+        const fdGT = fdTotals(["totals_" + per, "alternate_totals_" + per], "");
+        const gtOpts = fdGT.length ? fdGT : range(Math.max(0.5, gMain - (isHalf ? 10 : 4)), gMain + (isHalf ? 10 : 4), 1).flatMap((x) => [{ x, dir: "Over" }, { x, dir: "Under" }]);
+        for (const { x, dir, price } of gtOpts) {
           const f = dir === "Over" ? (v) => v["g_" + per] > x : (v) => v["g_" + per] < x;
-          consider({ fam: "gt_" + per + "_" + dir, who: t, teamLine: true, label: x === gMain ? `${PER_NAME[per]} Total` : `Total Alternate - ${PER_NAME[per]}`, side: `${dir} ${x}`, posted: false, estMain: x === gMain, gameWide: true,
+          const main = price != null ? (AL["totals_" + per] || []).some((r) => r[2] === x) : x === gMain;
+          consider({ fam: "gt_" + per + "_" + dir, who: t, teamLine: true, label: main ? `${PER_NAME[per]} Total` : `Total Alternate - ${PER_NAME[per]}`, side: `${dir} ${x}`,
+            posted: price != null, price, book: price != null ? FD : null, estMain: price == null && x === gMain, gameWide: true,
             model: frac(G, (y) => (dir === "Over" ? y > x : y < x)), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: 0 });
         }
       }
@@ -287,11 +313,14 @@ for (const g of games) {
       const opts = [];
       if (gp != null) opts.push({ x: gp, posted: true, prices: { Over: [oddsG.over_price, oddsG.over_book], Under: [oddsG.under_price, oddsG.under_book] } });
       const gMain = gp != null ? gp : half(median(G));
-      for (const x of range(gMain - 10, gMain + 10, 1)) if (x !== gp) opts.push({ x });
+      const fdAT = fdTotals(["alternate_totals"], "").filter((r) => r.x !== gp);
+      if (fdAT.length) fdAT.forEach((r) => opts.push({ x: r.x, only: r.dir, fdPrice: r.price }));
+      else for (const x of range(gMain - 10, gMain + 10, 1)) if (x !== gp) opts.push({ x });
       for (const o2 of opts) for (const dir of ["Over", "Under"]) {
+        if (o2.only && o2.only !== dir) continue;
         const x = o2.x, f = dir === "Over" ? (v) => v.tot > x : (v) => v.tot < x;
-        const pr = o2.posted && oddsG.total != null ? o2.prices[dir] : [null, null];
-        consider({ fam: "gt_game_" + dir, who: t, teamLine: true, label: o2.posted ? "Total" : "Alternate Total", side: `${dir} ${x}`, posted: !!(o2.posted && oddsG.total != null), price: pr[0], book: pr[1],
+        const pr = o2.fdPrice != null ? [o2.fdPrice, FD] : o2.posted && oddsG.total != null ? o2.prices[dir] : [null, null];
+        consider({ fam: "gt_game_" + dir, who: t, teamLine: true, label: o2.posted ? "Total" : "Alternate Total", side: `${dir} ${x}`, posted: pr[0] != null, price: pr[0], book: pr[1],
           gameWide: true, model: frac(G, (y) => (dir === "Over" ? y > x : y < x)), hit: count(mine, f), allow: count(allowed, f), recent: count(recentT, f), line: 0 });
       }
     }
@@ -327,6 +356,11 @@ for (const g of games) {
         const line3 = (f) => ({ model: pModel(arr, f), hit: count(vals, f), allow: count(av, f), recent: count(rv, f) });
         // 1) posted sportsbook line(s)
         const posted = props.filter((x) => ODDS_STAT[x.market] === k && norm(x.player) === norm(p.name));
+        if (MAIN_MKT[k]) {
+          const rows = fdRows([MAIN_MKT[k]]).filter((r) => norm(r.who) === norm(p.name) && r.point != null);
+          const ov = rows.find((r) => r.side === "Over"), un = rows.find((r) => r.side === "Under" && ov && r.point === ov.point);
+          if (ov) posted.push({ line: ov.point, over_price: ov.price, over_book: FD, under_price: un ? un.price : null, under_book: FD });
+        }
         for (const pr of posted) {
           if (st.binary) { consider(mk(Object.assign({ label: st.label, side: "Yes", posted: true, price: pr.over_price, book: pr.over_book, line: 1 }, line3((y) => y >= 1)))); continue; }
           consider(mk(Object.assign({ label: st.label, side: `Over ${pr.line}`, posted: true, price: pr.over_price, book: pr.over_book, line: pr.line }, line3(over(pr.line)))));
@@ -343,8 +377,13 @@ for (const g of games) {
           for (const dir of ["Over", "Under"])
             consider(mk(Object.assign({ label: st.label, side: `${dir} ${main}`, posted: false, estMain: true, line: dir === "Over" ? main : -main }, line3(dir === "Over" ? over(main) : under(main)))));
         }
-        // 3) alternate ladder: "40+ Rush + Rec Yards"
-        for (const x of st.ladder)
+        // 3) alternate "X+" lines: FanDuel's own rungs and prices when posted, else the standard ladder
+        const fdAlt = ALT_MKT[k] ? dedupe(fdRows([ALT_MKT[k]]).filter((r) => r.side === "Over" && r.point != null && norm(r.who) === norm(p.name)), (r) => r.point) : [];
+        if (fdAlt.length) for (const r of fdAlt) {
+          const rung = r.point % 1 ? Math.ceil(r.point) : r.point;      // "Over 39.5" is FanDuel's "40+"
+          consider(mk(Object.assign({ label: `${rung}+ ${st.label}`, side: "", posted: true, price: r.price, book: FD, line: rung }, line3((y) => y > r.point))));
+        }
+        else for (const x of st.ladder)
           consider(mk(Object.assign({ label: `${x}+ ${st.label}`, side: "", posted: false, line: x }, line3((y) => y >= x))));
         // 4) half and quarter props: "Q2 Over 6.5 Rushing Yards"
         // books only post these for the main pieces: RB1 rushing, and receiving for WR1, WR2, TE1 and RB1

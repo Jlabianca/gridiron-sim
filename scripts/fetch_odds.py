@@ -2,10 +2,10 @@
 
     ODDS_API_KEY=... python scripts/fetch_odds.py [--out site/data/odds.json] [--props-hours 30]
 
-Credit budget (free plan = 500 credits/month): game lines cost 3 credits per run
-(h2h + spreads + totals, US books). Player props cost 1 credit per market per game, so they're
-only fetched for games kicking off within --props-hours (default 30h). With one run per day
-that's each game once: ~16 games x 5 markets + 3/day ~= 100 credits a week.
+Credit budget (paid 20K plan): game lines cost 3 credits per run (h2h + spreads + totals, FanDuel).
+Player props, FanDuel's alternate player lines and the game/period markets cost 1 credit per market
+returned per game, and are fetched for games kicking off within --props-hours (default 48h): roughly
+30-40 credits per game per pull, so ~1,000-1,200 credits a week with one pull a day.
 Props already fetched earlier are kept, so the board stays filled between runs.
 """
 import argparse
@@ -19,6 +19,18 @@ from datetime import datetime, timedelta, timezone
 API = "https://api.the-odds-api.com/v4"
 SPORT = "americanfootball_nfl"
 PROP_MARKETS = ["player_pass_yds", "player_rush_yds", "player_reception_yds", "player_receptions", "player_anytime_td"]
+# FanDuel's alternate ("X+") player lines and game/period lines, for "Both sides agree". Requested in
+# small groups so one market the book or API doesn't offer can't sink the rest. The API only charges
+# for markets that come back with odds.
+ALT_GROUPS = [
+    ["player_pass_yds_alternate", "player_rush_yds_alternate", "player_reception_yds_alternate", "player_receptions_alternate"],
+    ["player_rush_reception_yds_alternate", "player_pass_tds_alternate", "player_pass_attempts", "player_pass_completions", "player_rush_attempts"],
+    ["alternate_spreads", "alternate_totals", "team_totals", "alternate_team_totals"],
+    ["spreads_h1", "totals_h1", "team_totals_h1", "alternate_spreads_h1", "alternate_totals_h1", "alternate_team_totals_h1"],
+    ["spreads_h2", "totals_h2", "team_totals_h2", "alternate_spreads_h2", "alternate_totals_h2", "alternate_team_totals_h2"],
+    ["spreads_q1", "totals_q1", "team_totals_q1", "alternate_spreads_q1", "alternate_totals_q1", "alternate_team_totals_q1"],
+    ["spreads_q2", "totals_q2", "team_totals_q2", "spreads_q3", "totals_q3", "team_totals_q3", "spreads_q4", "totals_q4", "team_totals_q4"],
+]
 # FanDuel only, so prices on the site match the FanDuel app (set ODDS_BOOKS to compare more books;
 # with several books the site shows the best price among them)
 BOOKS = os.environ.get("ODDS_BOOKS", "fanduel")
@@ -107,10 +119,30 @@ def props(ev):
     return out
 
 
+def alt_lines(ev):
+    """Every outcome of the alternate / period markets, compact: {market: [[who, side, point, price], ...]}.
+    who = player name (player markets) or team abbreviation (team markets) or "" (game totals);
+    side = Over / Under, or a team abbreviation for spreads."""
+    out = {}
+    for b in ev.get("bookmakers", []):
+        for m in b.get("markets", []):
+            if m["key"] in PROP_MARKETS or m["key"] in ("h2h", "spreads", "totals"):
+                continue
+            rows = out.setdefault(m["key"], [])
+            for o in m.get("outcomes", []):
+                if o.get("price") is None:
+                    continue
+                desc, name = o.get("description") or "", o.get("name") or ""
+                who = TEAMS.get(desc, desc)
+                side = TEAMS.get(name, name)
+                rows.append([who, side, o.get("point"), o["price"]])
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="site/data/odds.json")
-    ap.add_argument("--props-hours", type=float, default=30)
+    ap.add_argument("--props-hours", type=float, default=48)
     ap.add_argument("--min-credits", type=int, default=40, help="skip props when fewer credits remain")
     a = ap.parse_args()
     key = os.environ.get("ODDS_API_KEY")
@@ -126,7 +158,7 @@ def main():
     events, remaining = get(f"/sports/{SPORT}/odds", key, regions="us", markets="h2h,spreads,totals",
                             oddsFormat="american", bookmakers=BOOKS)
     games = {}
-    n_props = 0
+    n_props = n_alt = 0
     for ev in events:
         away, home = TEAMS.get(ev["away_team"]), TEAMS.get(ev["home_team"])
         if not away or not home:
@@ -138,6 +170,8 @@ def main():
         prev = old.get("games", {}).get(gid, {})
         if prev.get("event_id") == ev["id"] and prev.get("props"):
             g["props"], g["props_updated"] = prev["props"], prev.get("props_updated")
+            if prev.get("alts"):
+                g["alts"] = prev["alts"]
         if timedelta(0) < ko - now <= timedelta(hours=a.props_hours) and (remaining is None or remaining >= a.min_credits):
             try:
                 pe, remaining = get(f"/sports/{SPORT}/events/{ev['id']}/odds", key, regions="us",
@@ -145,11 +179,21 @@ def main():
                 g["props"] = props(pe)
                 g["props_updated"] = now.isoformat(timespec="minutes")
                 n_props += 1
+                alts = {}
+                for grp in ALT_GROUPS:
+                    try:
+                        ae, remaining = get(f"/sports/{SPORT}/events/{ev['id']}/odds", key, regions="us",
+                                            markets=",".join(grp), oddsFormat="american", bookmakers=BOOKS)
+                        alts.update(alt_lines(ae))
+                    except Exception as e:
+                        print(f"odds: alt group {grp[0]}.. skipped for {gid}: {e}")
+                g["alts"] = alts
+                n_alt += sum(len(v) for v in alts.values())
             except Exception as e:
                 print(f"odds: props failed for {gid}: {e}")
         games[gid] = g
     json.dump(dict(updated=now.isoformat(timespec="minutes"), credits_remaining=remaining, games=games), open(a.out, "w"))
-    print(f"odds: {len(games)} games with lines, props refreshed for {n_props}, credits remaining {remaining}")
+    print(f"odds: {len(games)} games with lines, props refreshed for {n_props} ({n_alt} FanDuel alt/period lines), credits remaining {remaining}")
 
 
 if __name__ == "__main__":
