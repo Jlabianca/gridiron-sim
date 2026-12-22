@@ -287,8 +287,8 @@
   // ---------------- incentive watch (Today page) ----------------
   let incData = null, incLoading = null;
   const money = (x) => (x >= 1e6 ? "$" + (x / 1e6).toFixed(x % 1e6 ? 2 : 0).replace(/0$/, "") + "M" : "$" + Math.round(x / 1000) + "K");
-  const incUnit = (i) => { const u = incShort[i.label] || i.label; return i.need === 1 ? u.replace(/catches$/, "catch").replace(/sacks$/, "sack").replace(/TDs$/, "TD") : u; };
-  const incShort = { "receiving yards": "rec yds", "rushing yards": "rush yds", "scrimmage yards": "scrimmage yds", "receptions": "catches", "receiving TDs": "rec TDs", "rushing TDs": "rush TDs", "passing yards": "pass yds", "sacks": "sacks" };
+  const incUnit = (i) => { const u = incShort[i.label] || i.label; return i.need === 1 ? u.replace(/catches$/, "catch").replace(/sacks$/, "sack").replace(/TDs$/, "TD").replace(/INTs$/, "INT") : u; };
+  const incShort = { "receiving yards": "rec yds", "rushing yards": "rush yds", "scrimmage yards": "scrimmage yds", "receptions": "catches", "receiving TDs": "rec TDs", "rushing TDs": "rush TDs", "passing yards": "pass yds", "sacks": "sacks", "interceptions": "INTs", "total TDs": "TDs", "passing TDs": "pass TDs" };
   function loadInc() {
     if (!incLoading) incLoading = fetch("data/incentives.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)).then((d) => (incData = d)).catch(() => null);
     return incLoading;

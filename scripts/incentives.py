@@ -16,7 +16,7 @@ import pandas as pd
 
 STAT_LABEL = {"recy": "receiving yards", "rec": "receptions", "rectd": "receiving TDs", "ry": "rushing yards",
               "rtd": "rushing TDs", "scrim": "scrimmage yards", "td": "total TDs", "py": "passing yards",
-              "ptd": "passing TDs", "sacks": "sacks"}
+              "ptd": "passing TDs", "sacks": "sacks", "ints": "interceptions"}
 LEG_STAT = {"recy": "recy", "rec": "rec", "ry": "ry", "scrim": "rry", "py": "py"}   # bettable in the slip
 
 
@@ -42,17 +42,20 @@ def main():
         if g["week"] > 18: continue
         for p in g["players"]:
             v = dict(recy=p["recy"], rec=p["rec"], rectd=p["rectd"], ry=p["ry"], rtd=p["rtd"], scrim=p["ry"] + p["recy"],
-                     td=p["rtd"] + p["rectd"], py=p["py"], ptd=p["ptd"], sacks=0)
+                     td=p["rtd"] + p["rectd"], py=p["py"], ptd=p["ptd"], sacks=0, ints=0)
             logs.setdefault(p["id"], {})[g["week"]] = v
     # sacks (and half sacks) from play-by-play
     pbp_path = a.pbp or f"data_raw/pbp_{season}.parquet"
     if os.path.exists(pbp_path):
-        pbp = pd.read_parquet(pbp_path, columns=["season_type", "week", "sack_player_id", "half_sack_1_player_id", "half_sack_2_player_id"])
+        pbp = pd.read_parquet(pbp_path, columns=["season_type", "week", "sack_player_id", "half_sack_1_player_id", "half_sack_2_player_id", "interception_player_id"])
         pbp = pbp[pbp.season_type == "REG"]
         for col, w in (("sack_player_id", 1.0), ("half_sack_1_player_id", 0.5), ("half_sack_2_player_id", 0.5)):
             for (pid, wk), n in pbp.dropna(subset=[col]).groupby([col, "week"]).size().items():
                 d = logs.setdefault(pid, {}).setdefault(int(wk), dict.fromkeys(STAT_LABEL, 0))
                 d["sacks"] = d.get("sacks", 0) + n * w
+        for (pid, wk), n in pbp.dropna(subset=["interception_player_id"]).groupby(["interception_player_id", "week"]).size().items():
+            d = logs.setdefault(pid, {}).setdefault(int(wk), dict.fromkeys(STAT_LABEL, 0))
+            d["ints"] = d.get("ints", 0) + n
     sched = model["schedule"]
     through = model["through_week"]
     rng = random.Random(7)
@@ -61,8 +64,8 @@ def main():
         pid, k, target = inc["pid"], inc["stat"], inc["target"]
         lg = logs.get(pid, {})
         team_games = [g for g in sched if inc["team"] in (g["away"], g["home"]) and g["week"] <= 18]
-        if k == "sacks":
-            # play-by-play only shows a defender when he gets a sack, so count every team game (0 when none)
+        if k in ("sacks", "ints"):
+            # play-by-play only shows a defender when he gets a sack / pick, so count every team game (0 when none)
             weeks = [g["week"] for g in team_games if g["home_score"] is not None]
         else:
             weeks = sorted(lg)

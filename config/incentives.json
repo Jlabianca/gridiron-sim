@@ -1,7 +1,7 @@
 {
  "season": 2026,
- "updated": "2026-12-16",
- "source": "Reported contract incentives (Spotrac/Action Network/Dimers, week 15). Statistical incentives only; playing-time, Pro Bowl and team-result bonuses aren't tracked.",
+ "updated": "2026-12-22",
+ "source": "Reported contract incentives (Spotrac, Action Network, Dimers, SI), week 16. Statistical incentives only; playing-time, Pro Bowl and team-result bonuses aren't tracked.",
  "incentives": [
   {
    "player": "T.J. Hockenson",
@@ -165,6 +165,114 @@
    "stat": "rec",
    "target": 50,
    "pays": 400000
+  },
+  {
+   "player": "Christian Watson",
+   "pid": "00-0038124",
+   "team": "GB",
+   "stat": "rectd",
+   "target": 12,
+   "pays": 1150000
+  },
+  {
+   "player": "Christian Watson",
+   "pid": "00-0038124",
+   "team": "GB",
+   "stat": "rec",
+   "target": 85,
+   "pays": 750000,
+   "note": "next catch tier"
+  },
+  {
+   "player": "T.J. Hockenson",
+   "pid": "00-0035229",
+   "team": "MIN",
+   "stat": "td",
+   "target": 6,
+   "pays": 500000
+  },
+  {
+   "player": "T.J. Hockenson",
+   "pid": "00-0035229",
+   "team": "MIN",
+   "stat": "rec",
+   "target": 70,
+   "pays": 900000,
+   "note": "next catch tier"
+  },
+  {
+   "player": "Tommy Tremble",
+   "pid": "00-0037005",
+   "team": "CAR",
+   "stat": "rec",
+   "target": 50,
+   "pays": 250000,
+   "note": "next catch tier"
+  },
+  {
+   "player": "Jacob Martin",
+   "pid": "00-0034163",
+   "team": "TEN",
+   "stat": "sacks",
+   "target": 10,
+   "pays": 750000
+  },
+  {
+   "player": "Tyler Allgeier",
+   "pid": "00-0037263",
+   "team": "ARI",
+   "stat": "ry",
+   "target": 750,
+   "pays": 1500000,
+   "note": "next yardage tier"
+  },
+  {
+   "player": "Jacoby Brissett",
+   "pid": "00-0033119",
+   "team": "BAL",
+   "stat": "py",
+   "target": 3500,
+   "pays": 1400000
+  },
+  {
+   "player": "Chris Rodriguez Jr.",
+   "pid": "00-0038611",
+   "team": "JAX",
+   "stat": "rtd",
+   "target": 8,
+   "pays": 125000
+  },
+  {
+   "player": "Amani Hooker",
+   "pid": "00-0035632",
+   "team": "BUF",
+   "stat": "ints",
+   "target": 6,
+   "pays": 500000
+  },
+  {
+   "player": "Charlie Kolar",
+   "pid": "00-0038046",
+   "team": "LAC",
+   "stat": "rec",
+   "target": 25,
+   "pays": 100000
+  },
+  {
+   "player": "Bam Knight",
+   "pid": "00-0037157",
+   "team": "ARI",
+   "stat": "ry",
+   "target": 350,
+   "pays": 105000
+  },
+  {
+   "player": "Khalil Shakir",
+   "pid": "00-0037261",
+   "team": "BUF",
+   "stat": "rectd",
+   "target": 5,
+   "pays": 150000
   }
  ]
 }
