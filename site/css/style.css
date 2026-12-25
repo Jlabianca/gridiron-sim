@@ -712,3 +712,16 @@ table.fv-ts td.hi { color: var(--good); font-weight: 700; }
 .pk-px i { display: block; font: normal 10.5px var(--mono); color: var(--dim); }
 .pk-pr { font: 700 14px var(--mono); color: var(--good); }
 .pk-foot { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px 14px 12px; border-top: 1px solid var(--line); font: 11px var(--mono); }
+
+/* ---------- Defense vs position (player card) ---------- */
+.pd-dvp { margin-top: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.dv-main { font-size: 15px; line-height: 1.4; }
+.dv-main b { font: 700 18px var(--mono); color: var(--accent); }
+.dv-sub { display: flex; flex-wrap: wrap; gap: 4px 12px; font: 12px/1.5 var(--mono); color: var(--dim); margin-top: 5px; }
+div.dv-sub:not(:has(> span)) { display: block; }
+.dv-sub b, .dv-rank { color: var(--text); }
+.dv-rank.soft { color: var(--good); } .dv-rank.tough { color: var(--bad); }
+.pd .dv-t { width: 100%; margin-top: 8px; border-collapse: collapse; font: 12px var(--mono); }
+.pd .dv-t th, .pd .dv-t td { text-align: left; padding: 4px 6px 4px 0; border-top: 1px solid #121c27; }
+.pd .dv-t th { color: var(--dim); font-weight: 400; border-top: 0; }
+.pd .dv-t td.hi { color: var(--good); }

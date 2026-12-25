@@ -2370,6 +2370,31 @@
     $("pd").querySelectorAll("#pdRange button").forEach((b) => (b.onclick = () => { pd.range = b.dataset.v; renderPlayer(); }));
     $("pdLine").onchange = () => { pd.line = +$("pdLine").value; renderPlayer(); };
   }
+  // ---- opponent's defense vs this player's position (player card) ----
+  let dvp = null, dvpLoading = null;
+  const loadDvp = () => (dvpLoading = dvpLoading || fetch("data/defense_pos.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)).then((d) => (dvp = d)).catch(() => null));
+  const DVP_UNIT = { py: "passing yards", pry: "pass + rush yards", pa: "pass attempts", pc: "completions", ptd: "passing TDs", pint: "interceptions",
+    ry: "rushing yards", ra: "carries", recy: "receiving yards", rec: "catches", tg: "targets", rry: "rush + rec yards", td: "rush/rec TDs" };
+  function dvpHtml(opp, rawPos, k, line) {
+    const pos = rawPos === "FB" || rawPos === "HB" ? "RB" : rawPos;
+    const d = dvp && dvp.teams[opp] && dvp.teams[opp][pos];
+    // fantasy points has no "allowed" number: show the position's main stat, without the line
+    if (k === "fp") { k = pos === "QB" ? "py" : pos === "RB" ? "ry" : "recy"; line = null; }
+    if (!d || d.avg[k] == null || !d.games.length) return "";
+    const avg = d.avg[k], lg = dvp.league[pos][k], r = d.rank[k], n = dvp.n, many = POS_PL[pos];
+    // an interception allowed is good for the defense, so "soft" only makes sense for the other stats
+    const tone = k === "pint" ? "" : r <= 8 ? "tough" : r > n - 8 ? "soft" : "";
+    const rank = r <= n / 2 ? (r === 1 ? "fewest" : ordN(r) + " fewest") : (r === n ? "most" : ordN(n + 1 - r) + " most");
+    const tops = d.games.map((g) => g.top[k][0]), hit = tops.filter((v) => v > line).length;
+    const topAvg = tops.reduce((a, b) => a + b, 0) / tops.length;
+    return `<div class="pd-dvp"><h4>${NICK[opp]} defense vs ${pos}</h4>
+      <div class="dv-main">The ${NICK[opp]} ${k === "pint" ? "intercept" : "allow"} <b>${avg}</b> ${k === "pint" ? "passes a game." : `${DVP_UNIT[k]} a game to ${many}.`}</div>
+      <div class="dv-sub"><span class="dv-rank ${tone}">${rank} in the NFL${tone ? ` · ${tone} matchup` : ""}</span><span>league average ${lg}</span></div>
+      ${pos === "QB" ? "" : `<div class="dv-sub">That's every ${pos} combined. The top ${pos} against them averages <b>${topAvg.toFixed(1)}</b>${line == null ? "" : ` and went over ${line} in <b>${hit} of ${tops.length}</b>`}.</div>`}
+      <table class="dv-t"><tr><th>Last 5</th><th>Offense</th><th>All ${many}</th><th>Top ${pos}</th></tr>${d.games.slice(-5).reverse().map((g) =>
+        `<tr><td>W${g.w}</td><td style="color:${col(g.opp)}">${g.opp}</td><td>${g.v[k]}</td><td class="${line != null && g.top[k][0] > line ? "hi" : ""}">${g.top[k][1] ? `${g.top[k][1]} ${g.top[k][0]}` : "–"}</td></tr>`).join("")}</table>
+    </div>`;
+  }
   function renderPlayerSingle() {
     const pid = pd.pid, meta = playerMeta(pid), L = (plogs[pid] && plogs[pid].log) || [];
     const pos = meta.pos || (plogs[pid] || {}).pos || "";
@@ -2459,6 +2484,8 @@
       const legFor = (dir) => (k === "td" && dir === "over" && line === 0.5 ? { game, type: "td", pid } : { game, type: "prop", pid, stat: k, dir, line });
       slipBtns = `<span class="pd-slip">${legBtn(legFor("over"), "+ Over", `Add ${meta.name} over ${line} ${PSTAT[k]} to the bet slip`)}${k === "td" && line === 0.5 ? "" : legBtn(legFor("under"), "+ Under", `Add ${meta.name} under ${line} ${PSTAT[k]} to the bet slip`)}</span>`;
     }
+    const dvOpp = nx && nx.home_score == null ? (nx.home === meta.team ? nx.away : nx.home) : null;
+    if (!dvp && dvOpp) loadDvp().then((d) => { const el = $("pdDvp"); if (d && el && el.dataset.k === pid + k + line) el.innerHTML = dvpHtml(dvOpp, pos, k, line); });
     $("pd").style.setProperty("--tm", col(meta.team));
     $("pd").innerHTML = `<button class="pd-x" title="Close (Esc)">✕</button>
       <h3 class="pd-name">${meta.name}</h3>
@@ -2473,6 +2500,7 @@
         <div class="card"><div class="k">Last 5 (${season})</div><div class="v">${l5.filter((v) => v > line).length}/${l5.length}</div><div class="s">${l5.join(" · ") || "–"}</div></div>
         <div class="card"><div class="k">Avg / median</div><div class="v">${avg.toFixed(1)}</div><div class="s">median ${med} · high ${sorted[sorted.length - 1] ?? "–"}</div></div>
       </div>
+      <div id="pdDvp" data-k="${pid + k + line}">${dvOpp ? dvpHtml(dvOpp, pos, k, line) : ""}</div>
       ${modelHtml}
       <div class="sec"><h4>Game log</h4><table><tr><th>Wk</th><th>Opp</th><th>Result</th>${cols.map(([, t]) => `<th>${t}</th>`).join("")}</tr>${rows || '<tr><td colspan="10" class="dim">No games yet</td></tr>'}</table></div>`;
     $("pd").querySelector(".pd-x").onclick = closePlayer;

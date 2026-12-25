@@ -40,6 +40,8 @@ jobs:
           grep "^weather:" build.log | sed 's/^/::notice title=Forecasts::/'
       - name: Box scores for finished games
         run: python scripts/box_scores.py | tail -n 1 | sed "s/^/::notice title=Box scores::/"
+      - name: Defense vs position
+        run: node scripts/defense_pos.js site/data/model.json site/data/box site/data/defense_pos.json
       - name: Incentive watch
         run: python scripts/incentives.py | sed "s/^/::notice title=Incentives::/"
       - name: Calibrate clock and scoring
