@@ -165,6 +165,12 @@ def main():
             continue
         ko = datetime.fromisoformat(ev["commence_time"].replace("Z", "+00:00"))
         gid = f"{away}@{home}"
+        if ko <= now:
+            # already kicked off: these would be live in-game lines, so keep the last pre-game ones
+            started = old.get("games", {}).get(gid)
+            if started and started.get("event_id") == ev["id"]:
+                games[gid] = started
+            continue
         g = dict(event_id=ev["id"], away=away, home=home, commence=ev["commence_time"], lines_updated=now.isoformat(timespec="minutes"))
         g.update(game_lines(ev, away, home))
         prev = old.get("games", {}).get(gid, {})

@@ -23,7 +23,7 @@ const bets = [], games = [];
 const now = Date.now();
 for (const gid in odds.games) {
   const o = odds.games[gid];
-  if (new Date(o.commence).getTime() < now - 3600e3) continue; // already started
+  if (new Date(o.commence).getTime() <= now) continue; // already started
   const sg = model.schedule.find((g) => g.away === o.away && g.home === o.home && g.home_score == null);
   if (!model.teams[o.away] || !model.teams[o.home]) continue;
   const weather = sg && sg.weather && sg.weather.features ? sg.weather.features : null;

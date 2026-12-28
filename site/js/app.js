@@ -352,7 +352,7 @@
       const pg = (picksData.games || []).find((x) => x.away === cur.away && x.home === cur.home);
       if (!pg) { box.innerHTML = ""; return; }
       box.innerHTML = `<div class="pk-wrap"><div class="pk-title"><h3>Model picks</h3><span class="dim">the 3 best FanDuel props in this game by the model · past games, not guarantees</span></div>
-        ${pg.picks.length ? `<div class="pk-grid">${pg.picks.map((pk) => pickCard(pk, pg.game)).join("")}</div>`
+        ${!pg.picks.length && Date.now() > new Date(`${pg.date}T${pg.time || "13:00"}:00-05:00`).getTime() ? `<div class="pk-none">This game has kicked off, so its picks are closed.</div>` : pg.picks.length ? `<div class="pk-grid">${pg.picks.map((pk) => pickCard(pk, pg.game)).join("")}</div>`
           : `<div class="pk-none">${pg.props_posted ? "No FanDuel prop in this game clears the bar right now (model 52–80%, positive value, −300 or longer)." : "Picks show up once FanDuel posts this game's props, about 1–2 days before kickoff."}</div>`}</div>`;
     });
   }
