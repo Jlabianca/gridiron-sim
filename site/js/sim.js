@@ -88,9 +88,9 @@
       scramble: r(log5(r(o.scramble_rate + q.scramble), d.scramble_rate, L.scramble_rate)),
       int: r(log5(r(o.int_rate + q.int), d.int_rate, L.int_rate) + wd.int),
       comp: r(log5(r(o.comp_rate + q.comp), d.comp_rate, L.comp_rate) + wd.comp),
-      compYdsF: clamp(d.ypc / L.ypc, 0.8, 1.25) * (L.yds_scale || 1) * hfa * q.ypcF * wd.compYdsF,
-      rushYdsF: clamp(d.ypr / L.ypr, 0.8, 1.25) * (L.yds_scale || 1) * hfa * wd.rushYdsF,
-      passOE: o.pass_oe + 0.5 * d.pass_oe + wd.pass,
+      compYdsF: clamp(d.ypc / L.ypc, 0.8, 1.25) * (L.pass_scale || L.yds_scale || 1) * hfa * q.ypcF * wd.compYdsF,
+      rushYdsF: clamp(d.ypr / L.ypr, 0.8, 1.25) * (L.rush_scale || L.yds_scale || 1) * hfa * wd.rushYdsF,
+      passOE: o.pass_oe + 0.5 * d.pass_oe + wd.pass + (L.pass_lean || 0),
     };
   }
 
@@ -100,6 +100,20 @@
     return ids;
   }
   function zoneOf(yl) { return yl <= 5 ? 0 : yl <= 10 ? 1 : yl <= 20 ? 2 : yl <= 30 ? 3 : yl <= 40 ? 4 : -1; }
+
+  // Ratings are estimates and teams have good and bad days, so each simulated game draws its own
+  // "form" for both offenses (completion rate, yards, pass/run lean) and its own split of touches.
+  // Sizes come from league.var, set by backtests so the simulated spread of results matches reality.
+  function gaussian(rand) { return Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand()); }
+  function gameForm(rand, V, m) {
+    const f = (s) => Math.exp(s * gaussian(rand) - (s * s) / 2);
+    m.comp = clamp(m.comp + V.comp * gaussian(rand), 0.3, 0.9);
+    m.compYdsF *= f(V.passYds); m.rushYdsF *= f(V.rushYds);
+    m.passOE += V.pass * gaussian(rand);
+  }
+  function shuffleShares(rand, list, keys, sd) {
+    return list.map((p) => { const f = Math.exp(sd * gaussian(rand)), q = Object.assign({}, p); for (const k of keys) q[k] = p[k] * f; return q; });
+  }
 
   // ---------- one game ----------
   function simulateGame(model, opts) {
@@ -111,6 +125,16 @@
     const teams = { away: prepTeam(model, opts.away, outIds, qbPick.away), home: prepTeam(model, opts.home, outIds, qbPick.home) };
     const wd = weatherDeltas(L, opts.weather);
     const mu = { away: matchup(model, teams.away, teams.home, false, opts.neutral, wd), home: matchup(model, teams.home, teams.away, true, opts.neutral, wd) };
+    // nudge toward the betting line for this week's games (scripts/anchor.js)
+    const anchor = model.anchor && model.anchor[opts.away + "@" + opts.home];
+    if (anchor) for (const s of ["away", "home"]) { mu[s].compYdsF *= anchor[s]; mu[s].rushYdsF *= anchor[s]; }
+    const V = L.var;
+    if (V) for (const s of ["away", "home"]) {
+      gameForm(rand, V, mu[s]);
+      teams[s].targets = shuffleShares(rand, teams[s].targets, ["tgt_share", "tgt_rz_share"], V.tgt);
+      teams[s].rushers = shuffleShares(rand, teams[s].rushers, ["rush_share", "rush_rz_share"], V.rush);
+    }
+    const paceDay = V ? Math.exp(V.pace * gaussian(rand)) : 1;
     const fumRush = clamp(L.fumble_rate_rush + wd.fumble, 0.001, 0.05);
     const other = (s) => (s === "home" ? "away" : "home");
 
@@ -252,7 +276,7 @@
       if (incomplete || outOfPlayStop) dt = L.clock_incomplete + rand() * 2;
       else if (hs <= 120 && (qtr === 2 || lead <= 0)) dt = sample(rand, L.clock_hurry);
       else if (qtr >= 4 && lead > 0) dt = sample(rand, L.clock_milk);
-      else dt = sample(rand, L.clock_neutral) * teams[pos].T.off.pace * (L.clock_scale || 1);
+      else dt = sample(rand, L.clock_neutral) * teams[pos].T.off.pace * (L.clock_scale || 1) * paceDay;
       // defense uses timeouts late when trailing
       const d = other(pos);
       if (!incomplete && (qtr === 4 || qtr === 2) && secs <= 120 && timeouts[d] > 0 && diff(d) < 0 && dt > 8) {
@@ -260,7 +284,6 @@
       } else if (!incomplete && (qtr === 4 || qtr === 2) && secs <= 60 && timeouts[pos] > 0 && lead <= 0 && dt > 8 && secs - dt < 30) {
         timeouts[pos]--; dt = 6;
       }
-      tstats[pos].plays++;
       runClock(dt);
     }
 
@@ -367,7 +390,6 @@
         tstats[side].yds -= 1;
         down++; togo++;
         runClock(qtr === 2 ? 40 : 40);
-        tstats[side].plays++;
         if (down > 4) { changePossession(def, 100 - yl, "Downs"); }
         return;
       }
@@ -398,6 +420,7 @@
         return;
       }
 
+      tstats[side].plays++;
       let yards = 0, type, player, desc, turnover = null, incomplete = false, pstat = null, recvStat = null;
       const qb = tm.qb;
       const isPass = rand() < passProb();
@@ -438,7 +461,7 @@
             let y = rand() < own ? sample(rand, tgt.rec_y) : sample(rand, tm.T.off.comp_yards.length ? tm.T.off.comp_yards : L.comp_yards);
             const z = zoneOf(yl);
             if (z >= 0) y = sample(rand, L.zone_comp[z]);
-            if (y > 0) y = Math.max(1, Math.round(y * tm.compScale * m.compYdsF));
+            if (y > 0) y = Math.max(1, Math.round(y * tm.compScale * m.compYdsF * (z >= 0 ? L.rz_scale || 1 : 1)));
             yards = y; qs.pc++;
             recvStat = rs;
             player = tgt ? tgt.short : "";
@@ -459,7 +482,7 @@
         let y = rand() < own ? sample(rand, rb.rush_y) : sample(rand, tm.T.off.rush_yards.length ? tm.T.off.rush_yards : L.rush_yards);
         const z = zoneOf(yl);
         if (z >= 0) y = sample(rand, L.zone_rush[z]);
-        if (y > 0) y = Math.round(y * tm.rushScale * m.rushYdsF);
+        if (y > 0) y = Math.round(y * tm.rushScale * m.rushYdsF * (z >= 0 ? L.rz_scale || 1 : 1));
         yards = y;
         const s = stat(side, rb); s.ra++;
         pstat = { s, kind: "rush" };

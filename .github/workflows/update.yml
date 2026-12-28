@@ -34,6 +34,8 @@ jobs:
         with:
           node-version: "22"
       - run: pip install -r requirements.txt
+      - name: Restore scorecard history and odds from the live site
+        run: python scripts/restore_data.py "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
       - name: Build model from nflverse (+ game-day forecasts)
         run: |
           python scripts/build_data.py --refresh | tee build.log
@@ -44,12 +46,8 @@ jobs:
         run: node scripts/defense_pos.js site/data/model.json site/data/box site/data/defense_pos.json
       - name: Incentive watch
         run: python scripts/incentives.py | sed "s/^/::notice title=Incentives::/"
-      - name: Calibrate clock and scoring
+      - name: Calibrate the simulated league to real averages
         run: node scripts/calibrate.js site/data/model.json
-      - name: Restore scorecard history and odds from the live site
-        run: python scripts/restore_data.py "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
-      - name: Update scorecard (save pre-game projections, grade finals)
-        run: node scripts/scorecard.js site/data/model.json site/data/history.json
       - name: Fetch sportsbook lines (The Odds API)
         # only on the main daily run or a manual "Run workflow"; code pushes and post-game refreshes
         # reuse the last lines (restored from the live site) so they don't spend API credits
@@ -59,6 +57,10 @@ jobs:
         run: |
           python scripts/fetch_odds.py | tee odds.log
           grep "^odds:" odds.log | sed 's/^/::notice title=Odds::/'
+      - name: Nudge games toward the betting line
+        run: node scripts/anchor.js site/data/model.json --odds site/data/odds.json | sed "s/^/::notice title=Anchor::/"
+      - name: Update scorecard (save pre-game projections, grade finals)
+        run: node scripts/scorecard.js site/data/model.json site/data/history.json
       - name: Build edge board
         run: |
           node scripts/edges.js site/data/model.json site/data/odds.json site/data/edges.json 10000 | tee edges.log

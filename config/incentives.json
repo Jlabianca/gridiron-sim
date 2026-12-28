@@ -1,7 +1,7 @@
 {
  "season": 2026,
- "updated": "2026-12-22",
- "source": "Reported contract incentives (Spotrac, Action Network, Dimers, SI), week 16. Statistical incentives only; playing-time, Pro Bowl and team-result bonuses aren't tracked.",
+ "updated": "2026-12-28",
+ "source": "Reported contract incentives (Spotrac, CapMechanics, Action Network), week 17. Statistical incentives only; amounts are what that tier adds.",
  "incentives": [
   {
    "player": "T.J. Hockenson",
@@ -41,7 +41,7 @@
    "team": "NYG",
    "stat": "rectd",
    "target": 10,
-   "pays": 750000
+   "pays": 250000
   },
   {
    "player": "Isaiah Likely",
@@ -49,8 +49,7 @@
    "team": "NYG",
    "stat": "recy",
    "target": 850,
-   "pays": 750000,
-   "note": "top yardage tier"
+   "pays": 250000
   },
   {
    "player": "Isaiah Likely",
@@ -58,8 +57,7 @@
    "team": "NYG",
    "stat": "rec",
    "target": 80,
-   "pays": 750000,
-   "note": "top catch tier"
+   "pays": 250000
   },
   {
    "player": "Ryan Flournoy",
@@ -172,7 +170,8 @@
    "team": "GB",
    "stat": "rectd",
    "target": 12,
-   "pays": 1150000
+   "pays": 400000,
+   "note": "future salary raise"
   },
   {
    "player": "Christian Watson",
@@ -189,7 +188,7 @@
    "team": "MIN",
    "stat": "td",
    "target": 6,
-   "pays": 500000
+   "pays": 200000
   },
   {
    "player": "T.J. Hockenson",
@@ -197,8 +196,7 @@
    "team": "MIN",
    "stat": "rec",
    "target": 70,
-   "pays": 900000,
-   "note": "next catch tier"
+   "pays": 150000
   },
   {
    "player": "Tommy Tremble",
@@ -215,7 +213,7 @@
    "team": "TEN",
    "stat": "sacks",
    "target": 10,
-   "pays": 750000
+   "pays": 250000
   },
   {
    "player": "Tyler Allgeier",
@@ -223,8 +221,7 @@
    "team": "ARI",
    "stat": "ry",
    "target": 750,
-   "pays": 1500000,
-   "note": "next yardage tier"
+   "pays": 250000
   },
   {
    "player": "Jacoby Brissett",
@@ -240,7 +237,8 @@
    "team": "JAX",
    "stat": "rtd",
    "target": 8,
-   "pays": 125000
+   "pays": 125000,
+   "note": "future salary raise"
   },
   {
    "player": "Amani Hooker",
@@ -248,7 +246,7 @@
    "team": "BUF",
    "stat": "ints",
    "target": 6,
-   "pays": 500000
+   "pays": 250000
   },
   {
    "player": "Charlie Kolar",
@@ -273,6 +271,169 @@
    "stat": "rectd",
    "target": 5,
    "pays": 150000
+  },
+  {
+   "player": "T.J. Hockenson",
+   "pid": "00-0035229",
+   "team": "MIN",
+   "stat": "recy",
+   "target": 725,
+   "pays": 150000
+  },
+  {
+   "player": "Stefon Diggs",
+   "pid": "00-0031588",
+   "team": "WAS",
+   "stat": "rec",
+   "target": 65,
+   "pays": 250000
+  },
+  {
+   "player": "Stefon Diggs",
+   "pid": "00-0031588",
+   "team": "WAS",
+   "stat": "recy",
+   "target": 750,
+   "pays": 250000
+  },
+  {
+   "player": "Stefon Diggs",
+   "pid": "00-0031588",
+   "team": "WAS",
+   "stat": "rectd",
+   "target": 8,
+   "pays": 250000
+  },
+  {
+   "player": "Treylon Burks",
+   "pid": "00-0037742",
+   "team": "WAS",
+   "stat": "recy",
+   "target": 500,
+   "pays": 275000
+  },
+  {
+   "player": "Andrew Van Ginkel",
+   "pid": "00-0035272",
+   "team": "MIN",
+   "stat": "sacks",
+   "target": 12,
+   "pays": 500000
+  },
+  {
+   "player": "Jalen Carter",
+   "pid": "00-0038386",
+   "team": "PHI",
+   "stat": "sacks",
+   "target": 10,
+   "pays": 375000,
+   "note": "future salary raise"
+  },
+  {
+   "player": "Rasul Douglas",
+   "pid": "00-0033551",
+   "team": "WAS",
+   "stat": "ints",
+   "target": 5,
+   "pays": 100000
+  },
+  {
+   "player": "Tim Settle",
+   "pid": "00-0034397",
+   "team": "WAS",
+   "stat": "sacks",
+   "target": 4,
+   "pays": 250000
+  },
+  {
+   "player": "Talanoa Hufanga",
+   "pid": "00-0036564",
+   "team": "DEN",
+   "stat": "ints",
+   "target": 3,
+   "pays": 250000
+  },
+  {
+   "player": "Justice Hill",
+   "pid": "00-0034975",
+   "team": "BAL",
+   "stat": "ry",
+   "target": 500,
+   "pays": 250000
+  },
+  {
+   "player": "Noah Gray",
+   "pid": "00-0036637",
+   "team": "KC",
+   "stat": "rec",
+   "target": 30,
+   "pays": 150000
+  },
+  {
+   "player": "Keenan Allen",
+   "pid": "00-0030279",
+   "team": "SF",
+   "stat": "rec",
+   "target": 70,
+   "pays": 250000
+  },
+  {
+   "player": "Carl Granderson",
+   "pid": "00-0035402",
+   "team": "NO",
+   "stat": "sacks",
+   "target": 12,
+   "pays": 500000
+  },
+  {
+   "player": "Jalen Coker",
+   "pid": "00-0039491",
+   "team": "CAR",
+   "stat": "recy",
+   "target": 850,
+   "pays": 1000000,
+   "note": "future salary raise"
+  },
+  {
+   "player": "Chase Young",
+   "pid": "00-0036321",
+   "team": "NO",
+   "stat": "sacks",
+   "target": 12,
+   "pays": 500000,
+   "note": "future salary raise"
+  },
+  {
+   "player": "Zaven Collins",
+   "pid": "00-0036933",
+   "team": "ARI",
+   "stat": "sacks",
+   "target": 5,
+   "pays": 300000
+  },
+  {
+   "player": "Kingsley Enagbare",
+   "pid": "00-0037083",
+   "team": "NYJ",
+   "stat": "sacks",
+   "target": 6,
+   "pays": 250000
+  },
+  {
+   "player": "Deebo Samuel Sr.",
+   "pid": "00-0035719",
+   "team": "SF",
+   "stat": "scrim",
+   "target": 803,
+   "pays": 500000
+  },
+  {
+   "player": "Deebo Samuel Sr.",
+   "pid": "00-0035719",
+   "team": "SF",
+   "stat": "td",
+   "target": 7,
+   "pays": 500000
   }
  ]
 }

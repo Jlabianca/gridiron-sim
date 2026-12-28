@@ -34,31 +34,29 @@ The site is fully static: one JSON model file and plain JavaScript, with no serv
 
 `scripts/build_data.py` reads nflverse play-by-play, weekly rosters, injury reports and the schedule (with closing lines), then writes `site/data/model.json`:
 
-- **Team rates (offense and defense)**: sack, scramble, interception and completion rates, yards per completion and per carry, and pass rate over expected (by down, distance and game script). Rates are recency-weighted (half-life of 4 games), the prior season counts at a small weight, and everything is shrunk toward league average.
+- **Team rates (offense and defense)**: sack, scramble, interception and completion rates, yards per completion and per carry, and pass rate over expected (by down, distance and game script). Rates are recency-weighted (half-life of 8 games), the prior season counts at a small weight, and everything is shrunk toward league average.
 - **Matchups**: offense and defense rates are combined with log5, and yards are scaled by the defense's yards allowed. Home teams get about 1.5 points of edge.
-- **Players**: carry and target shares come from recent games (half-life of 3 games), with separate red-zone and goal-line shares. Each player has a catch rate and their own yardage samples, so a deep threat and a check-down back produce different stat lines.
+- **Players**: carry and target shares come from recent games (half-life of 3 games) and only count weeks the player was active, so missed games don't drag down his usage when he returns, with separate red-zone and goal-line shares. Each player has a catch rate and their own yardage samples, so a deep threat and a check-down back produce different stat lines.
 - **Situations**: league tables cover 4th-down go/punt/FG decisions, field-goal make rate by distance, kickoff and punt field position, penalties, field-zone yardage near the goal line, the clock (normal pace, hurry-up, milking the clock), kneel-downs, timeouts and overtime.
 
 - **Weather**: the effects of wind (above 10 mph), cold (below 40°F), rain and snow on pass rate, sacks, completions, interceptions, yards per completion and carry, fumbles, and field-goal and extra-point accuracy. These are measured from 2018–2026 play-by-play by `scripts/fit_weather.py`, which compares every offense and defense with its own season average so that cold-weather teams being good or bad doesn't skew the results. Noisy effects are shrunk toward zero. Upcoming games get a forecast for kickoff ±3 hours from [Open-Meteo](https://open-meteo.com) (free, no API key). Domes and retractable roofs are treated as indoor. Completed games use the conditions that were actually reported. On the site you can also ignore the weather or enter your own.
 - **Quarterbacks**: each QB's own sack, scramble, completion and interception rates and yards per completion, shrunk toward a "backup QB" baseline. The team's passing numbers are adjusted by how the starter compares with the QB mix that produced them, so a backup starting lowers the offense. Every active QB on the roster can be picked as the starter in the Injuries / usage tab.
 
-`site/js/sim.js` plays the game one snap at a time from those tables. `scripts/calibrate.js` then adjusts two global constants so the simulated league matches the real season's plays per game and points per game.
+`site/js/sim.js` plays the game one snap at a time from those tables. `scripts/calibrate.js` then sets five global dials so the simulated league matches the real season's plays, pass attempts, passing yards, rushing yards and points per game.
 
-### Backtest (2026 weeks 5–8, 56 games, each week using only data available before it)
+**Game-day uncertainty**: every simulated game draws its own form for each offense (completions, yards, pass/run lean, pace) and its own split of touches, so ranges are as wide as real results.
 
-| | v1 (no QB or weather) | v2 (QB + weather) | Closing market |
+**Betting line**: `scripts/anchor.js` nudges each upcoming game's simulated score 70% of the way to the posted spread and total (30% stays the model's own view), because that mix tested better than the ratings alone. Change `--weight` in `.github/workflows/update.yml` (0 turns it off).
+
+### Backtest (2025 weeks 4-18 and 2026 weeks 4-16, 415 games, each week using only earlier data)
+
+| | Before (Dec 2026) | Now | Closing market |
 |---|---|---|---|
-| Margin error (MAE) | 9.67 | 9.65 | 9.31 |
-| Total error (MAE) | 10.97 | 10.69 | 10.68 |
-| Picked the winner | 55% | 63% | 68% |
+| Margin error (MAE) | 10.10 | 9.57 | 9.49 |
+| Total error (MAE) | 10.42 | 10.08 | 10.04 |
+| Win-probability log loss | 0.638 | 0.611 | 0.608 |
 
-v2's margins correlate 0.74 with the closing spreads. Its rushing-yard projections correlate 0.69 with actual results, receiving yards 0.42 and passing yards 0.30. **Bottom line: it's sensible, but it doesn't beat the closing line.** Treat a gap between the model and the market as a reason to dig in, not as a bet. To rerun the backtest:
-
-```bash
-for w in 5 6 7 8; do python scripts/build_data.py --week $w --out backtest/model_w$w.json; node scripts/calibrate.js backtest/model_w$w.json; done
-python scripts/export_actuals.py --season 2026 --weeks 5 6 7 8
-node scripts/backtest.js 5 6 7 8          # add --no-weather / --no-qb to compare
-```
+Player projections (CRPS, lower is better) improved by 4% on passing yards, 4% on rushing yards, 3% on receiving yards, 6% on catches and 9% on carries and pass attempts. The simulated 80% range now holds the real number about 70-87% of the time depending on the stat (it was 61-76%). Settings were tuned mainly on 2025 and checked on 2026. **Bottom line: it does not beat the closing line on spreads.** Treat a gap between the model and the market as a reason to dig in, not as a bet. To rerun: `scripts/backtest.sh base`, change something, `scripts/backtest.sh try`, then `python scripts/backtest_report.py base try`.
 
 ### On your phone
 

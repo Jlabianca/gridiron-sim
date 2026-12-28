@@ -466,7 +466,7 @@
   const plain = (h) => { const d = document.createElement("div"); d.innerHTML = String(h || ""); return d.textContent.replace(/\s+/g, " ").trim(); };
   const oddsTxt = (o) => (o == null || o === "" ? "" : +o > 0 ? "+" + +o : "" + o);
   const pctTxt = (p) => Math.round(p * 100) + "%";
-  const MODEL_NOTE = "About this model: confidence labels measure disagreement with the sportsbook, not certainty. In backtests it picked winners about 63% of the time vs. the closing market's 68%, and it does not beat the closing line, so treat gaps vs. the market as reasons to check news, not as bets on their own.";
+  const MODEL_NOTE = "About this model: confidence labels measure disagreement with the sportsbook, not certainty. Projections are nudged toward the betting line because that tested best. In backtests over 415 games it picked winners about 66% of the time, the same as the closing market, and it does not beat the closing line on spreads, so treat gaps vs. the market as reasons to check news, not as bets on their own.";
   function askCouncil(question, context) {
     const payload = { question, context: String(context).slice(0, 7500), source: "Gridiron Sim", ts: Date.now() };
     window.open(COUNCIL_URL + "#handoff=" + encodeURIComponent(JSON.stringify(payload)), "_blank", "noopener");

@@ -34,8 +34,13 @@ FILES = {
 }
 
 PRIOR_SEASON_WEIGHT = 0.15   # weight of each prior-season game in team rates
-TEAM_HALF_LIFE = 4.0         # games; recency decay for team rates
+TEAM_HALF_LIFE = 8.0         # games; recency decay for team rates
 PLAYER_HALF_LIFE = 3.0       # games; recency decay for player usage
+MISSED_GAME_SHRINK = 0.25    # how much a share from few active games leans back toward the all-games share
+# Game-to-game uncertainty used by sim.js (standard deviations; yards, shares and pace are log-scale).
+# Chosen by backtest so simulated ranges cover real results about as often as they should.
+GAME_VAR = dict(comp=0.06, passYds=0.18, rushYds=0.22, tgt=0.5, rush=0.45, pace=0.07)
+GAME_VAR["pass"] = 0.35
 
 
 def download(raw, season, refresh):
@@ -182,6 +187,7 @@ def main():
     ap.add_argument("--week", type=int, default=None, help="use only games before this week")
     ap.add_argument("--raw", default="data_raw")
     ap.add_argument("--out", default="site/data/model.json")
+    ap.add_argument("--odds", default="site/data/odds.json", help="sportsbook feed, used for current kickoff times")
     ap.add_argument("--refresh", action="store_true", help="re-download data files")
     ap.add_argument("--players-out", default="site/data/players.json", help="player game logs ('' to skip)")
     a = ap.parse_args()
@@ -358,8 +364,14 @@ def main():
     league["clock_penalty"] = float((npen.game_seconds_remaining - npen.next_gsr).clip(0, 60).mean())
     reg = cur[cur.play_type.isin(["pass", "run"])]
     league["target_plays_per_team"] = float(len(reg) / (cur.game_id.nunique() * 2))
-    league["clock_scale"] = 1.0  # tuned by scripts/calibrate.js
-    league["yds_scale"] = 1.0    # tuned by scripts/calibrate.js
+    # season averages per team-game that calibrate.js makes the simulated league match
+    ng = cur.game_id.nunique() * 2
+    _att = reg[(reg.play_type == "pass") & (reg.sack != 1) & (reg.two_point_attempt != 1)]
+    league["target_pass_att"] = float(len(_att) / ng)
+    league["target_pass_yds"] = float(_att.yards_gained[_att.complete_pass == 1].sum() / ng)
+    league["target_rush_yds"] = float(reg[(reg.play_type == "run") & (reg.two_point_attempt != 1)].yards_gained.sum() / ng)
+    league["clock_scale"] = 1.0  # this and the yardage / red-zone / pass-lean dials are set by scripts/calibrate.js
+    league["var"] = GAME_VAR
     league["home_yds"] = 1.012   # home-field edge on yards gained (about 1.5 points)
     gp = games[(games.season == a.season) & (games.game_type == "REG") & (games.week < target_week) & games.home_score.notna()]
     league["target_pts_per_team"] = float((gp.home_score.sum() + gp.away_score.sum()) / (2 * len(gp)))
@@ -422,6 +434,8 @@ def main():
     rost = pd.read_csv(os.path.join(a.raw, f"rosters_w_{a.season}.csv"), low_memory=False)
     # each team's most recent weekly roster (teams on a bye have no rows that week)
     rost = rost[rost.week <= target_week]
+    # weeks each player was active: a missed game shouldn't count as a game with zero touches
+    active_weeks = rost[rost.status == "ACT"].groupby("gsis_id").week.agg(set).to_dict()
     last_wk = rost.groupby("team").week.max()
     rost = rost[rost.week == rost.team.map(last_wk)]
     roster_team = dict(zip(rost.gsis_id, rost.team))
@@ -521,6 +535,18 @@ def main():
             if c == 1:
                 caught[pid] += w; p["rec_y"].append(int(y))
         tot = {k: sum(p[k] for p in roster.values()) or 1 for k in ("rush", "rush_rz", "tgt", "tgt_rz")}
+        # weighted team volume by week, so each player's share only counts weeks he was active
+        byw = {"rush": r.groupby("week").w.sum(), "rush_rz": r[r.yardline_100 <= 10].groupby("week").w.sum(),
+               "tgt": at.groupby("week").w.sum(), "tgt_rz": at[at.yardline_100 <= 20].groupby("week").w.sum()}
+        touched = pd.concat([r[["rusher_player_id", "week"]].rename(columns={"rusher_player_id": "p"}), at[["receiver_player_id", "week"]].rename(columns={"receiver_player_id": "p"})]).groupby("p").week.agg(set).to_dict()
+        for pid, p in roster.items():
+            aw = active_weeks.get(pid, set()) | touched.get(pid, set())
+            miss = [w for w in byw["tgt"].index if w not in aw]
+            for k in tot:
+                if miss and p[k]:
+                    seen = tot[k] - float(byw[k].reindex(miss).fillna(0).sum())
+                    # a small sample of games leans on the full-season share
+                    p[k] = p[k] * tot[k] / max(seen + MISSED_GAME_SHRINK * float(byw[k].mean() if len(byw[k]) else 0), 1e-9) if seen > 0 else p[k]
         plist = []
         for pid, p in roster.items():
             if p["gone"] and p["db"] == 0 and p["rush"] + p["tgt"] < 0.5:
@@ -585,7 +611,23 @@ def main():
     wtext = dict(zip(wtext.game_id, wtext.weather.str.lower()))
 
     # ---------------- schedule ----------------
-    gs = games[(games.season == a.season) & (games.game_type == "REG")]
+    gs = games[(games.season == a.season) & (games.game_type == "REG")].copy()
+    # The schedule file can lag when the NFL flexes a game, so upcoming kickoffs come from the
+    # sportsbook feed saved by the last run (site/data/odds.json) when it lists the game.
+    if a.week is None and os.path.exists(a.odds):
+        moved = 0
+        og = json.load(open(a.odds)).get("games", {})
+        for i, x in gs[gs.home_score.isna()].iterrows():
+            o = og.get(f"{x.away_team}@{x.home_team}")
+            if not o or not o.get("commence"):
+                continue
+            ko = pd.Timestamp(o["commence"]).tz_convert("America/New_York").round("5min")
+            if abs((ko.tz_localize(None).normalize() - pd.Timestamp(x.gameday)).days) > 4:
+                continue  # a different meeting of the same teams
+            d, t = ko.strftime("%Y-%m-%d"), ko.strftime("%H:%M")
+            if (d, t) != (str(x.gameday), str(x.gametime)):
+                gs.loc[i, ["gameday", "gametime"]] = [d, t]; moved += 1
+        print(f"schedule: {moved} kickoff times updated from the sportsbook feed")
     today = pd.Timestamp.now(tz="America/New_York").normalize().tz_localize(None)
     sched = []
     n_fc = n_fc_fail = 0
