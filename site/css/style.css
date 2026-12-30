@@ -377,6 +377,39 @@ table.se tr.row { cursor: pointer; } table.se tr.row:hover td { background: #0f1
 .rest b { display: block; font-size: 15px; }
 @media (max-width: 900px) { .se-divs, .se-tgrid { grid-template-columns: 1fr; } }
 
+/* playoff picture */
+.po-when { margin: 0 0 12px; }
+table.po-t td:nth-child(2), table.po-t th:nth-child(2) { text-align: left; }
+.po-sd { color: var(--dim); width: 34px; }
+.po-tag { vertical-align: 5px; font: 700 9px var(--mono); letter-spacing: .06em; text-transform: uppercase; border-radius: 3px; padding: 2px 5px; background: #2a3a4c; color: #c5d1de; white-space: nowrap; }
+.po-tag.c { background: rgba(62,207,142,.18); color: var(--good); }
+.po-cut td { font: 600 10px var(--mono); letter-spacing: .06em; border-top: 2px dashed #33475c !important; color: var(--text); }
+.po-out { margin: 0; padding: 8px 12px; border-top: 1px solid var(--line); font: 11px var(--mono); color: var(--dim); }
+.po-h { margin: 22px 0 10px; font: 700 16px var(--sans); } .po-h .dim { font-weight: 400; font-size: 12px; } .po-h.sm { font-size: 13px; }
+.po-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.po-card { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+.po-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 13px var(--mono); }
+.po-hd .tname { font-size: 16px; }
+.po-wk { margin-top: 10px; font: 600 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+.po-card h4 { margin: 12px 0 4px; font: 600 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+.po-b { border-left: 3px solid var(--good); padding: 2px 0 2px 9px; margin-top: 6px; } .po-b.r { border-color: var(--bad); }
+.po-b h4 { margin: 0 0 2px; letter-spacing: 0; text-transform: none; font: 600 12px var(--sans); color: var(--text); }
+.po-b ul { margin: 0; padding: 0; list-style: none; } .po-b li { padding: 1px 0; } .po-b li + li::before { content: "or "; color: var(--dim); }
+.po-b i, .po-help i { font-style: normal; color: var(--dim); }
+.po-no { margin: 6px 0 0; }
+.po-r { padding: 6px 0; border-top: 1px solid #121c27; } .po-r > div:first-child { display: flex; justify-content: space-between; }
+.po-r b { font: 700 13px var(--mono); } .po-r b.ok { color: var(--good); } .po-r b.no { color: var(--bad); }
+.po-help { margin-top: 4px; font-size: 12px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.po-help span { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; color: var(--text); } .po-help span.dim { border: 0; background: none; color: var(--dim); }
+.po-root { margin: 8px 0 0; padding-top: 7px; border-top: 1px solid #121c27; font-size: 12px; }
+.po-br { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 10px; align-items: center; }
+.po-br h4 { margin: 0 0 6px; font: 600 10px var(--mono); letter-spacing: .06em; color: var(--dim); text-transform: uppercase; }
+.po-g { border: 1px solid var(--line); border-radius: 7px; margin-bottom: 7px; overflow: hidden; font: 12px var(--mono); }
+.po-g > div { display: flex; align-items: center; gap: 6px; padding: 4px 7px; color: var(--dim); } .po-g > div.w { background: #142131; color: var(--text); }
+.po-g .sd { width: 10px; color: var(--dim); font-size: 10px; } .po-g b { margin-left: auto; font-weight: 600; } .po-g .tname i { height: 13px; }
+.po-sb { margin-top: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: 13px var(--mono); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: center; }
+@media (max-width: 560px) { .po-cards { grid-template-columns: 1fr; } .po-br { gap: 6px; padding: 8px 6px; } .po-g { font-size: 11px; } .po-g > div { padding: 4px 5px; gap: 4px; } .po-g .tname { gap: 4px; } }
+
 /* installed app / phones */
 body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 .top { padding-top: max(14px, env(safe-area-inset-top)); }

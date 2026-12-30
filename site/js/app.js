@@ -496,21 +496,22 @@
   });
 
   // ---------------- season ----------------
-  let season = null, rhist = null;
-  const se = { view: "odds", conf: "", team: null };
+  let season = null, rhist = null, po = null;
+  const se = { view: "picture", conf: "", team: null, when: "today" };
   function loadSeason() {
     if (season) return renderSeason();
     Promise.all([
       fetch("data/season.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)),
       fetch("data/ratings_history.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ]).then(([s2, h]) => {
-      season = s2; rhist = h;
+      fetch("data/playoffs.json?" + (model ? model.generated : "")).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([s2, h, p2]) => {
+      season = s2; rhist = h; po = p2;
       if (!season) { $("seBody").innerHTML = `<div class="gd-card dim">Season projections appear after the next daily update.</div>`; return; }
       for (const id of ["seView", "seConf"]) $(id).querySelectorAll("button").forEach((b) => (b.onclick = () => {
         $(id).querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
         se[id === "seView" ? "view" : "conf"] = b.dataset.v; renderSeason();
       }));
-      $("seBody").addEventListener("click", (e) => { const r = e.target.closest("tr[data-t]"); if (r) { se.team = se.team === r.dataset.t ? null : r.dataset.t; renderSeason(); $("seTeam").scrollIntoView({ behavior: "smooth", block: "nearest" }); } });
+      $("seBody").addEventListener("click", (e) => { const w = e.target.closest("button[data-when]"); if (w) { se.when = w.dataset.when; return renderSeason(); } const r = e.target.closest("tr[data-t]"); if (r) { se.team = se.team === r.dataset.t ? null : r.dataset.t; renderSeason(); $("seTeam").scrollIntoView({ behavior: "smooth", block: "nearest" }); } });
       $("seTeam").addEventListener("click", (e) => { if (e.target.closest("button[data-close]")) { se.team = null; renderSeason(); } });
       renderSeason();
     }).catch(() => { $("seBody").innerHTML = `<div class="gd-card dim">Season projections appear after the next daily update.</div>`; });
@@ -518,11 +519,74 @@
   const heat = (p, hue = "62,207,142") => `<span class="heat" style="background:rgba(${hue},${(0.08 + 0.75 * p).toFixed(2)});color:${p > 0.55 ? "#06140c" : "var(--text)"}">${p >= 0.995 ? ">99%" : p > 0 && p < 0.005 ? "<1%" : Math.round(p * 100) + "%"}</span>`;
   const recStr = (t) => `${t.w}-${t.l}${t.t ? "-" + t.t : ""}`;
   const tname = (t) => `<span class="tname"><i style="background:${col(t)}"></i>${t}</span>`;
+  // ---- playoff picture + what each team needs ----
+  const PO_TAG = { seed1: ["#1 seed", "c"], division: ["won division", "c"], in: ["clinched", "c"], alive: ["", ""], out: ["out", "o"] };
+  const pc = (p) => (p >= 0.995 ? (p >= 1 ? "100%" : ">99%") : p > 0 && p < 0.005 ? "<1%" : Math.round(p * 100) + "%");
+  function pictureHtml() {
+    const S = season.teams, V = po[se.when], sides = [0, 1].filter((c) => !se.conf || se.conf === ["AFC", "NFC"][c]);
+    const status = (t) => (po.teams[t] ? po.teams[t].status : "");
+    const tag = (t) => { const [w, c] = PO_TAG[status(t)] || ["", ""]; return w ? `<span class="po-tag ${c}">${w}</span>` : ""; };
+    const over = !po.weeks_left;
+    const row = (t, n, gb) => `<tr class="row ${se.team === t ? "sel" : ""}" data-t="${t}"><td class="po-sd">${n}</td><td>${tname(t)} ${tag(t)}</td><td>${V.conf[S[t].conf === "AFC" ? 0 : 1].rec[t]}</td><td>${gb == null ? "" : gb > 0 ? gb + " back" : gb < 0 ? `${-gb} up` : "even"}</td><td>${["seed1", "division", "in"].includes(status(t)) ? `<span class="heat" style="background:rgba(62,207,142,.83);color:#06140c">in</span>` : heat(S[t].playoff)}</td></tr>`;
+    const seeds = sides.map((c) => {
+      const o = V.conf[c].order, hunt = o.slice(7).filter((t) => status(t) !== "out" && S[t].playoff > 0), out = o.slice(7).filter((t) => !hunt.includes(t));
+      return `<div class="se-div"><h3>${["AFC", "NFC"][c]}</h3><table class="se po-t"><tr><th>Seed</th><th>Team</th><th>Record</th><th></th><th>Playoffs</th></tr>
+        ${o.slice(0, 7).map((t, i) => row(t, i + 1)).join("")}
+        ${hunt.length ? `<tr class="po-cut"><td colspan="5">Still alive <span class="dim">· games behind the 7 seed</span></td></tr>${hunt.map((t) => row(t, "–", V.conf[c].gb[t])).join("")}` : ""}</table>
+        <p class="po-out">Out: ${out.join(", ")}</p></div>`;
+    }).join("");
+    const side = (t, sd, p, win) => `<div class="${win ? "w" : ""}"><span class="sd">${sd}</span>${tname(t)}<b>${pc(p)}</b></div>`;
+    const game = (g) => `<div class="po-g">${side(g.h, g.hs, g.p, g.win === g.h)}${side(g.a, g.as, 1 - Math.round(g.p * 100) / 100, g.win === g.a)}</div>`;
+    const brk = sides.map((c) => { const b = V.bracket[c], one = V.conf[c].order[0];
+      return `<div class="se-div"><h3>${["AFC", "NFC"][c]} bracket</h3><div class="po-br"><div><h4>Wild card</h4><div class="po-g bye"><div class="w"><span class="sd">1</span>${tname(one)}<b>bye</b></div></div>${b.wc.map(game).join("")}</div>
+        <div><h4>Divisional</h4>${b.dv.map(game).join("")}</div><div><h4>${["AFC", "NFC"][c]} title</h4>${game(b.cc)}</div></div></div>`; }).join("");
+    const sb = sides.length === 2 ? `<div class="po-sb"><span class="dim">Super Bowl, if every favorite wins</span> ${tname(V.sb.h)} ${pc(V.sb.p)} <span class="dim">vs</span> ${tname(V.sb.a)} ${pc(1 - Math.round(V.sb.p * 100) / 100)}</div>` : "";
+    return `${over ? "" : `<div class="edbar po-when"><div class="seg"><button data-when="today" class="${se.when === "today" ? "on" : ""}">If it ended today</button><button data-when="projected" class="${se.when === "projected" ? "on" : ""}">If favorites win out</button></div></div>`}
+      <div class="se-divs">${seeds}</div>${needsHtml(sides)}
+      <h3 class="po-h">Bracket <span class="dim">· ${over ? "final seeds" : se.when === "today" ? "today's seeds" : "seeds if the model's favorite wins every game left"}, model win chance for each game</span></h3>
+      <div class="se-divs">${brk}</div>${sb}`;
+  }
+  const RES = { win: "win", "win/tie": "win or tie", loss: "loss", "loss/tie": "loss or tie" };
+  function needsHtml(sides) {
+    if (!po.weeks_left) return "";
+    if (!po.solved) return `<p class="note">What each team needs to clinch shows up here for the last two weeks of the season.</p>`;
+    const S = season.teams, conf = sides.map((c) => ["AFC", "NFC"][c]);
+    const list = (a) => `<ul>${a.map((s) => `<li>${s.map((l) => `<b style="color:${col(l.t)}">${l.t}</b> ${RES[l.r]}`).join(" <i>and</i> ")}</li>`).join("")}</ul>`;
+    const same = (a, b) => JSON.stringify(a || 0) === JSON.stringify(b || 0);
+    const card = (t) => {
+      const v = po.teams[t], T = S[t], out = [], block = (cls, h, a) => a && a.length && out.push(`<div class="po-b ${cls}"><h4>${h}</h4>${list(a)}</div>`), dn = T.div;
+      const g = po.games.find((x) => x.week === po.week && (x.home === t || x.away === t));
+      if (v.clinchIn && !same(v.clinchIn, v.clinchDiv)) block("g", "Clinches a playoff spot with", v.clinchIn);
+      block("g", `Clinches the ${dn}${same(v.clinchIn, v.clinchDiv) ? " and a playoff spot" : ""} with`, v.clinchDiv);
+      block("g", "Clinches the #1 seed with", v.clinch1);
+      block("r", "Knocked out with", v.outIf);
+      if (v.status === "alive" && !(v.clinchIn || []).length) out.push(`<p class="dim po-no">Can't clinch in week ${po.week}.</p>`);
+      let road = "";
+      if (v.own && v.own.length) {
+        const two = v.own[0].res.length > 1;
+        road = `<h4>${two ? "Over the next two weeks" : "By its own result"}</h4>` + v.own.map((c) => {
+          const what = c.res.length ? c.res.every((r) => r.win) ? (two ? "Win both" : `Beat ${c.res[0].opp}`) : c.res.every((r) => !r.win) ? (two ? "Lose both" : `Lose to ${c.res[0].opp}`) : c.res.map((r) => (r.win ? "beat " : "lose to ") + r.opp).join(", ").replace(/^./, (x) => x.toUpperCase()) : "Already played";
+          const help = c.help && c.help.length ? `<div class="po-help">${c.help[0].set.length === 1 && c.help.length > 1 ? "needs one of" : c.help.length > 1 ? "needs one of these sets" : "needs"}: ${c.help.slice(0, 4).map((h) => `<span>${h.set.map((x) => `${x.win} over ${x.lose}${two ? ` <i>wk ${x.wk}</i>` : ""}`).join(" + ")}</span>`).join("")}${c.paths > 4 ? `<span class="dim">+${c.paths - 4} more</span>` : ""}</div>` : "";
+          return `<div class="po-r"><div>${what}<b class="${c.sure ? "ok" : c.never ? "no" : ""}">${c.sure ? "in" : c.never ? "out" : pc(Math.min(0.994, c.in))}</b></div>${help}</div>`;
+        }).join("");
+      }
+      const root = v.root && v.root.length ? `<p class="po-root"><span class="dim">Root for</span> ${v.root.slice(0, 3).map((r) => `${r.win} over ${r.over} <span class="dim">(+${r.swing >= 0.01 ? Math.round(r.swing * 100) : "<1"})</span>`).join(", ")}</p>` : "";
+      return `<div class="po-card" style="border-top-color:${col(t)}"><div class="po-hd"><span>${tname(t)} <span class="dim">${recStr(T)}${g ? ` · wk ${g.week} ${g.home === t ? "vs " + g.away : "@ " + g.home}` : ""}</span></span>${v.status === "alive" ? heat(T.playoff) : `<span class="po-tag c">${PO_TAG[v.status][0]}</span>`}</div>
+        ${out.length ? `<div class="po-wk">Week ${po.week}</div>${out.join("")}` : ""}${road}${root}</div>`;
+    };
+    const mine = Object.keys(po.teams).filter((t) => conf.includes(S[t].conf)), alive = mine.filter((t) => po.teams[t].status === "alive").sort((a, b) => Math.abs(S[a].playoff - 0.5) - Math.abs(S[b].playoff - 0.5));
+    const seedy = mine.filter((t) => { const v = po.teams[t]; return v.status !== "alive" && ((v.clinchDiv || []).length || (v.clinch1 || []).length); });
+    if (!alive.length && !seedy.length) return "";
+    return `<h3 class="po-h">What each team needs</h3>${alive.length ? `<div class="po-cards">${alive.map(card).join("")}</div>` : ""}
+      ${seedy.length ? `<h3 class="po-h sm">Already in, playing for more</h3><div class="po-cards">${seedy.map(card).join("")}</div>` : ""}`;
+  }
   function renderSeason() {
     const S = season, T = S.teams;
     $("seMeta").textContent = `${S.season} · after week ${S.through_week} · ${S.seasons.toLocaleString()} simulated seasons · built ${S.generated}`;
     const confOk = (t) => !se.conf || T[t].conf === se.conf;
-    if (se.view === "odds") {
+    if (se.view === "picture") {
+      $("seBody").innerHTML = po ? pictureHtml() : `<div class="gd-card dim">The playoff picture appears after the next daily update.</div>`;
+    } else if (se.view === "odds") {
       $("seBody").innerHTML = `<div class="se-divs">${Object.entries(S.divisions).filter(([d]) => !se.conf || d.startsWith(se.conf)).map(([d, ts]) => {
         const rows = ts.slice().sort((a, b) => T[b].proj_w - T[a].proj_w);
         return `<div class="se-div"><h3>${d}</h3><table class="se"><tr><th>Team</th><th>Record</th><th>Proj W</th><th>Playoffs</th><th>Division</th><th>#1 seed</th><th>Conf</th><th>Super Bowl</th></tr>

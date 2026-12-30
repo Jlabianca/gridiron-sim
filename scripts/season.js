@@ -6,19 +6,16 @@
 // 2. Power ratings: offense/defense points per game vs an average team, fit to the simulated scores
 //    of a round of games between every team and a spread of opponents.
 // 3. The rest of the season is replayed many times by drawing one simulated result per game,
-//    then standings, tiebreakers (simplified), the 14-team playoff bracket and draft order.
+//    then standings, the NFL's tiebreakers (tiebreak.js), the 14-team playoff bracket and draft order.
 const fs = require("fs");
 const Sim = require("../site/js/sim.js");
+const { DIV, IDX, TEAMS: ALL, Standings } = require("./tiebreak.js");
 const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 const [modelPath, outPath] = args;
 const PER_GAME = +args[2] || 1000, SEASONS = +args[3] || 10000;
 const ratingsOnly = process.argv.includes("--ratings-only");
 const model = JSON.parse(fs.readFileSync(modelPath));
 
-const DIV = {
-  "AFC East": ["BUF", "MIA", "NE", "NYJ"], "AFC North": ["BAL", "CIN", "CLE", "PIT"], "AFC South": ["HOU", "IND", "JAX", "TEN"], "AFC West": ["DEN", "KC", "LV", "LAC"],
-  "NFC East": ["DAL", "NYG", "PHI", "WAS"], "NFC North": ["CHI", "DET", "GB", "MIN"], "NFC South": ["ATL", "CAR", "NO", "TB"], "NFC West": ["ARI", "LA", "SF", "SEA"],
-};
 const divOf = {}, confOf = {};
 for (const d in DIV) for (const t of DIV[d]) { divOf[t] = d; confOf[t] = d.slice(0, 3); }
 const TEAMS = Object.keys(divOf).filter((t) => model.teams[t]);
@@ -98,45 +95,26 @@ for (const g of played) if (base[g.home] && base[g.away]) addResult(base, g.home
 const clone = (r) => Object.fromEntries(Object.entries(r).map(([t, x]) => [t, Object.assign({}, x, { h2h: Object.assign({}, x.h2h) })]));
 const pct = (w, l, t) => (w + l + t ? (w + 0.5 * t) / (w + l + t) : 0);
 
-// simplified NFL tiebreakers: win %, head-to-head (2 teams), division record, conference record, point differential, coin flip
-function rank(teams, rec, inDivision) {
-  const key = (t) => pct(rec[t].w, rec[t].l, rec[t].t);
-  const arr = teams.map((t) => ({ t, k: key(t), r: rng() }));
-  arr.sort((a, b) => b.k - a.k);
-  const out = [];
-  for (let i = 0; i < arr.length;) {
-    let j = i; while (j < arr.length && arr[j].k === arr[i].k) j++;
-    const grp = arr.slice(i, j).map((x) => x.t);
-    grp.sort((a, b) => {
-      if (grp.length === 2) { const h = rec[a].h2h[b] || 0; if (h) return -h; }
-      if (inDivision) { const d = pct(rec[b].dw, rec[b].dl, rec[b].dt) - pct(rec[a].dw, rec[a].dl, rec[a].dt); if (d) return d; }
-      const c = pct(rec[b].cw, rec[b].cl, rec[b].ct) - pct(rec[a].cw, rec[a].cl, rec[a].ct); if (c) return c;
-      const pd = (rec[b].pf - rec[b].pa) - (rec[a].pf - rec[a].pa); if (pd) return pd;
-      return rng() - 0.5;
-    });
-    out.push(...grp); i = j;
-  }
-  return out;
-}
 function playoffGame(home, away, neutral) { return rng() < pWin(home, away, neutral) ? home : away; }
 
+const st = new Standings();
+for (const g of played) if (IDX[g.home] != null && IDX[g.away] != null) st.add(IDX[g.home], IDX[g.away], g.home_score > g.away_score ? 2 : g.home_score < g.away_score ? 0 : 1);
 for (let s = 0; s < SEASONS; s++) {
+  const drawn = [];
   const rec = clone(base);
   remaining.forEach((g, gi) => {
     if (!rec[g.home] || !rec[g.away]) return;
     const m = margins[gi][Math.floor(rng() * PER_GAME)];
     const tot = 44; // totals only feed point differential; split margin around a typical total
     addResult(rec, g.home, g.away, (tot + m) / 2, (tot - m) / 2);
+    const x = [IDX[g.home], IDX[g.away], m > 0 ? 2 : m < 0 ? 0 : 1]; st.add(...x); drawn.push(x);
   });
+  for (const t of TEAMS) st.last[IDX[t]] = rec[t].pf - rec[t].pa + rng();
   for (const t of TEAMS) { acc.wins[t] += rec[t].w + 0.5 * rec[t].t; winDist[t][Math.min(17, rec[t].w)]++; }
   const champs = {};
   for (const conf of ["AFC", "NFC"]) {
-    const divWinners = [];
-    for (const d in DIV) if (d.startsWith(conf)) { const w = rank(DIV[d].filter((t) => rec[t]), rec, true)[0]; divWinners.push(w); acc.div[w]++; }
-    const dSeeds = rank(divWinners, rec, false);
-    const others = TEAMS.filter((t) => confOf[t] === conf && !divWinners.includes(t));
-    const wc = rank(others, rec, false).slice(0, 3);
-    const seeds = [...dSeeds, ...wc];
+    const seeds = st.seeds(conf === "AFC" ? 0 : 1).map((i) => ALL[i]);
+    seeds.slice(0, 4).forEach((t) => acc.div[t]++);
     seeds.forEach((t, i) => { acc.playoff[t]++; seedDist[t][i + 1]++; });
     for (const t of TEAMS) if (confOf[t] === conf && !seeds.includes(t)) seedDist[t][0]++;
     acc.seed1[seeds[0]]++;
@@ -149,6 +127,7 @@ for (let s = 0; s < SEASONS; s++) {
     champs[conf] = playoffGame(h, a);
     acc.conf[champs[conf]]++; acc.sbApp[champs[conf]]++;
   }
+  for (const x of drawn) st.add(x[0], x[1], x[2], -1);
   acc.sb[playoffGame(champs.AFC, champs.NFC, true)]++;
   // draft: non-playoff teams by worst record (ties: coin flip)
   const order = TEAMS.slice().sort((a, b) => pct(rec[a].w, rec[a].l, rec[a].t) - pct(rec[b].w, rec[b].l, rec[b].t) || rng() - 0.5);
